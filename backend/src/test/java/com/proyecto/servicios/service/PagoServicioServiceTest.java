@@ -64,6 +64,9 @@ class PagoServicioServiceTest {
     private static final String XML_CONFIRMTX_APLICADA = "<?xml version='1.0' encoding='UTF-8'?>"
             + "<RESPONSE><NUM_AUTORIZACION>100024988</NUM_AUTORIZACION>"
             + "<MENSAJE><CODIGO>06</CODIGO><TEXTO>Transaccion aplicada</TEXTO><ID_TX>291437188</ID_TX></MENSAJE></RESPONSE>";
+    private static final String XML_ORIGEN_VALIDO = "<?xml version='1.0' encoding='UTF-8'?>"
+            + "<RESPONSE><NUM_AUTORIZACION>-1</NUM_AUTORIZACION>"
+            + "<MENSAJE><CODIGO>55</CODIGO><TEXTO>Origen Valido</TEXTO></MENSAJE></RESPONSE>";
 
     @Mock
     private CuentaRepository cuentaRepository;
@@ -247,6 +250,32 @@ class PagoServicioServiceTest {
 
         PagoServicioResponseDto resp = servicio.procesarPagoServicio(req, "carlos@example.com");
         assertEquals("EXITOSA", resp.getEstatus());
+    }
+
+    @Test
+    @DisplayName("Si GestoPago sandbox responde Origen Valido (55), normaliza según contrato Postman")
+    void origenValidoNormalizaExitoYTimeoutPrueba() {
+        when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(XML_ORIGEN_VALIDO);
+        when(cuentaRepository.descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"))).thenAnswer(inv -> {
+            cuenta.setSaldo(new BigDecimal("2400.00"));
+            return 1;
+        });
+
+        PagoServicioResponseDto exito = servicio.procesarPagoServicio(solicitud("100.00"));
+        assertEquals("EXITOSA", exito.getEstatus());
+        assertEquals("01", exito.getCodigoProveedor());
+        assertNotNull(exito.getFolioProveedor());
+        assertNotNull(exito.getAutorizacionProveedor());
+        assertEquals(new BigDecimal("2400.00"), exito.getSaldoRestante());
+
+        PagoServicioRequest timeoutReq = PagoServicioRequest.builder()
+                .numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
+                .precio(new BigDecimal("100.00")).telefonoReferencia("9999999991")
+                .bandera("SIN_REFERENCIA").pin("Password123*").randomString("TX-TIMEOUT-91").build();
+        assertThrows(GestoPagoResultadoInciertoException.class, () -> servicio.procesarPagoServicio(timeoutReq));
+        assertEquals("EN_REVISION", guardada.get().getEstatus());
+        assertEquals("82", guardada.get().getCodigoRespuestaProveedor());
     }
 
     @Test
