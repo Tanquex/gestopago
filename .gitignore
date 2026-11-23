@@ -1,0 +1,10 @@
+.env
+node_modules/
+web_app/dist/
+backend/build/
+backend/.gradle/
+mobile_app/build/
+mobile_app/.dart_tool/
+*.iml
+.idea/
+.DS_Store

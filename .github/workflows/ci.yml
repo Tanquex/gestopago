@@ -1,0 +1,42 @@
+name: CI/CD Ecosistema GestoPago
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  backend-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Ejecutar pruebas unitarias Backend y paquete security/jwt
+        working-directory: backend
+        run: chmod +x gradlew && ./gradlew test jacocoTestReport
+
+  flutter-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Análisis estático y pruebas Flutter
+        working-directory: mobile_app
+        run: flutter pub get && flutter analyze && flutter test
+
+  web-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Pruebas y Build Web React
+        working-directory: web_app
+        run: npm ci && npm test && npm run build

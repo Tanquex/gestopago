@@ -1,0 +1,60 @@
+import 'package:equatable/equatable.dart';
+
+class UserSession extends Equatable {
+  final String token;
+  final String correo;
+  final int? clienteId;
+  final String nombreCliente;
+  final String numCuenta;
+  final double saldoDisponible;
+  final String sessionId;
+  final bool faceIdEnabled;
+
+  const UserSession({
+    required this.token,
+    required this.correo,
+    this.clienteId,
+    required this.nombreCliente,
+    required this.numCuenta,
+    required this.saldoDisponible,
+    required this.sessionId,
+    required this.faceIdEnabled,
+  });
+
+  UserSession copyWith({double? saldoDisponible, bool? faceIdEnabled}) {
+    return UserSession(
+      token: token,
+      correo: correo,
+      clienteId: clienteId,
+      nombreCliente: nombreCliente,
+      numCuenta: numCuenta,
+      saldoDisponible: saldoDisponible ?? this.saldoDisponible,
+      sessionId: sessionId,
+      faceIdEnabled: faceIdEnabled ?? this.faceIdEnabled,
+    );
+  }
+
+  @override
+  List<Object?> get props => [token, correo, clienteId, numCuenta, saldoDisponible, sessionId, faceIdEnabled];
+}
+
+class PreAuthChallenge extends Equatable {
+  final String preAuthToken;
+  final String correo;
+  final String? totpSecret;
+  final String? otpauthUri;
+  final String? demoCurrentOtpHint;
+  final bool faceIdEnabled;
+
+  const PreAuthChallenge({
+    required this.preAuthToken,
+    required this.correo,
+    this.totpSecret,
+    this.otpauthUri,
+    this.demoCurrentOtpHint,
+    required this.faceIdEnabled,
+  });
+
+  @override
+  List<Object?> get props => [preAuthToken, correo, totpSecret, demoCurrentOtpHint, faceIdEnabled];
+}

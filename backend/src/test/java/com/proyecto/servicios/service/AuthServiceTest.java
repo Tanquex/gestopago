@@ -1,0 +1,175 @@
+package com.proyecto.servicios.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.proyecto.servicios.entity.cliente.Cliente;
+import com.proyecto.servicios.entity.cliente.Cuenta;
+import com.proyecto.servicios.entity.cliente.Usuario;
+import com.proyecto.servicios.exception.CredencialesInvalidasException;
+import com.proyecto.servicios.exception.SessionAlreadyActiveException;
+import com.proyecto.servicios.model.cliente.FaceIdRequest;
+import com.proyecto.servicios.model.cliente.LoginRequest;
+import com.proyecto.servicios.model.cliente.LoginResponse;
+import com.proyecto.servicios.model.cliente.Verify2faRequest;
+import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
+import com.proyecto.servicios.repositorys.cliente.SecurityNonceRepository;
+import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
+import com.proyecto.servicios.security.jwt.JwtSecurityProperties;
+import com.proyecto.servicios.security.jwt.JwtValidator;
+import com.proyecto.servicios.security.jwt.KeycloakJwtDecoder;
+import com.proyecto.servicios.security.jwt.TokenValidationException;
+import com.proyecto.servicios.util.AesEncryptionUtil;
+import com.proyecto.servicios.util.TotpUtil;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class AuthServiceTest {
+
+    @Mock
+    private UsuarioRepository usuarioRepository;
+    @Mock
+    private CuentaRepository cuentaRepository;
+    @Mock
+    private SecurityNonceRepository nonceRepository;
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    private KeycloakJwtDecoder jwtDecoder;
+    private JwtValidator jwtValidator;
+    private JwtSecurityProperties jwtProperties;
+    private AesEncryptionUtil aesUtil;
+    private AuthService authService;
+
+    @BeforeEach
+    void setUp() {
+        jwtProperties = new JwtSecurityProperties();
+        jwtDecoder = new KeycloakJwtDecoder(jwtProperties);
+        jwtValidator = new JwtValidator(jwtProperties, usuarioRepository);
+        aesUtil = new AesEncryptionUtil();
+        authService = new AuthService(
+                usuarioRepository, cuentaRepository, nonceRepository,
+                passwordEncoder, jwtDecoder, jwtValidator, jwtProperties,
+                aesUtil, new ObjectMapper());
+        ReflectionTestUtils.setField(authService, "aesSecretKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
+        ReflectionTestUtils.setField(authService, "aesIv", "p5ldmBPdd/9pjC0bDC/nSg==");
+    }
+
+    @Test
+    @DisplayName("Flujo completo Login -> PreAuth -> 2FA TOTP emite JWT RS256 y bloquea reuso del código OTP")
+    void testLoginY2faExitosoYAntiReuso() {
+        Cliente cliente = Cliente.builder().id(5L).nombre("Juan").apellidoPaterno("Pérez").build();
+        Cuenta cuenta = Cuenta.builder().id(10L).numeroCuenta("4152000011112222").saldo(new BigDecimal("5000.00")).build();
+        Usuario usuario = Usuario.builder()
+                .id(1L).cliente(cliente).correo("juan@test.com")
+                .password("$2a$10$hashedPassword").totpSecret("JBSWY3DPEHPK3PXP").activo(true).build();
+
+        when(usuarioRepository.findByCorreo("juan@test.com")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches("Password123", "$2a$10$hashedPassword")).thenReturn(true);
+        when(cuentaRepository.findByClienteId(5L)).thenReturn(List.of(cuenta));
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoginResponse step1 = authService.login(LoginRequest.builder()
+                .correo("juan@test.com").password("Password123").build());
+
+        assertTrue(Boolean.TRUE.equals(step1.getRequires2fa()));
+        assertNotNull(step1.getPreAuthToken());
+        assertNull(step1.getToken());
+
+        String otp = TotpUtil.generateCurrentCode("JBSWY3DPEHPK3PXP");
+        LoginResponse step2 = authService.verificarSegundoFactor(Verify2faRequest.builder()
+                .preAuthToken(step1.getPreAuthToken())
+                .codigoOtp(otp)
+                .deviceInfo("Flutter Android")
+                .build());
+
+        assertNotNull(step2.getToken());
+        assertEquals(3, step2.getToken().split("\\.").length);
+        assertFalse(Boolean.TRUE.equals(step2.getRequires2fa()));
+        assertNotNull(usuario.getActiveSessionId());
+
+        // Intentar reutilizar exactamente el mismo OTP debe fallar
+        Verify2faRequest reuseReq = Verify2faRequest.builder()
+                .preAuthToken(step1.getPreAuthToken())
+                .codigoOtp(otp)
+                .build();
+        assertThrows(CredencialesInvalidasException.class, () -> authService.verificarSegundoFactor(reuseReq));
+    }
+
+    @Test
+    @DisplayName("Control de sesión única devuelve 409 SessionAlreadyActiveException y permite forzar cierre")
+    void testSesionUnicaYForzarCierre() {
+        Usuario usuario = Usuario.builder()
+                .id(1L).correo("juan@test.com").password("$hash").activo(true)
+                .activeSessionId("SESION-MOVIL-1").activeDeviceInfo("Flutter Mobile")
+                .activeSessionAt(LocalDateTime.now()).build();
+
+        when(usuarioRepository.findByCorreo("juan@test.com")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.matches("Password123", "$hash")).thenReturn(true);
+
+        LoginRequest reqSinForzar = LoginRequest.builder()
+                .correo("juan@test.com").password("Password123").forceClosePreviousSession(false).build();
+        assertThrows(SessionAlreadyActiveException.class, () -> authService.login(reqSinForzar));
+
+        LoginRequest reqForzado = LoginRequest.builder()
+                .correo("juan@test.com").password("Password123").forceClosePreviousSession(true).build();
+        LoginResponse resp = authService.login(reqForzado);
+        assertNotNull(resp.getPreAuthToken());
+        assertNull(usuario.getActiveSessionId());
+    }
+
+    @Test
+    @DisplayName("Payload cifrado en código AES-256-CBC con nonce repetido debe bloquearse por Anti-Replay")
+    void testPayloadCifradoAntiReplay() {
+        String json = String.format("{\"correo\":\"juan@test.com\",\"password\":\"Password123\",\"nonce\":\"N-1\",\"timestamp\":%d}",
+                Instant.now().toEpochMilli());
+        String cifrado = aesUtil.cifrarGestoPagoCbc(json, "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=", "p5ldmBPdd/9pjC0bDC/nSg==");
+
+        when(nonceRepository.existsById("N-1")).thenReturn(true);
+        LoginRequest req = LoginRequest.builder().encryptedPayload(cifrado).build();
+        TokenValidationException ex = assertThrows(TokenValidationException.class, () -> authService.login(req));
+        assertEquals("REPLAY_DETECTED", ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("Registro y login biométrico con Face ID funciona correctamente")
+    void testFaceIdRegisterYLogin() {
+        Usuario usuario = Usuario.builder().id(1L).correo("juan@test.com").activo(true).build();
+        when(usuarioRepository.findByCorreo("juan@test.com")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.encode("FACE-TEMPLATE-XYZ")).thenReturn("$encodedFace");
+        when(passwordEncoder.matches("FACE-TEMPLATE-XYZ", "$encodedFace")).thenReturn(true);
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoginResponse reg = authService.registrarFaceId("juan@test.com",
+                FaceIdRequest.builder().faceIdTemplate("FACE-TEMPLATE-XYZ").build());
+        assertTrue(Boolean.TRUE.equals(reg.getFaceIdEnabled()));
+
+        LoginResponse login = authService.loginConFaceId(
+                FaceIdRequest.builder().correo("juan@test.com").faceIdTemplate("FACE-TEMPLATE-XYZ").deviceInfo("Web Face ID").build());
+        assertNotNull(login.getToken());
+        assertEquals("Web Face ID", usuario.getActiveDeviceInfo());
+    }
+
+    @Test
+    @DisplayName("Login con correo inexistente o usuario inactivo lanza CredencialesInvalidasException")
+    void testLoginInvalido() {
+        when(usuarioRepository.findByCorreo("x@test.com")).thenReturn(Optional.empty());
+        assertThrows(CredencialesInvalidasException.class,
+                () -> authService.login(LoginRequest.builder().correo("x@test.com").password("123").build()));
+    }
+}

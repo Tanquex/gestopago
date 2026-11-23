@@ -1,0 +1,189 @@
+import 'package:dio/dio.dart';
+import '../../../../core/network/dio_client.dart';
+import '../../../../core/security/in_code_crypto.dart';
+import '../../../../core/storage/secure_storage_service.dart';
+import '../../domain/entities/user_session.dart';
+import '../../domain/repositories/auth_repository.dart';
+
+class AuthRepositoryImpl implements AuthRepository {
+  final DioClient _client;
+  final SecureStorageService _storage;
+
+  AuthRepositoryImpl({required DioClient client, required SecureStorageService storage})
+      : _client = client,
+        _storage = storage;
+
+  @override
+  Future<PreAuthChallenge> login({
+    required String correo,
+    required String password,
+    required bool forceClosePreviousSession,
+    required String deviceInfo,
+  }) async {
+    try {
+      // Cifrado dentro del código Dart con nonce + timestamp anti-replay
+      final encryptedPayload = InCodeCrypto.encryptWithAntiReplay({
+        'correo': correo.trim().toLowerCase(),
+        'password': password,
+        'forceClosePreviousSession': forceClosePreviousSession,
+        'deviceInfo': deviceInfo,
+      });
+
+      final response = await _client.dio.post('/auth/login', data: {
+        'correo': correo.trim().toLowerCase(),
+        'forceClosePreviousSession': forceClosePreviousSession,
+        'deviceInfo': deviceInfo,
+        'encryptedPayload': encryptedPayload,
+      });
+
+      final data = Map<String, dynamic>.from(response.data as Map);
+      return PreAuthChallenge(
+        preAuthToken: data['preAuthToken']?.toString() ?? '',
+        correo: data['correo']?.toString() ?? correo,
+        totpSecret: data['totpSecret']?.toString(),
+        otpauthUri: data['otpauthUri']?.toString(),
+        demoCurrentOtpHint: data['demoCurrentOtpHint']?.toString(),
+        faceIdEnabled: data['faceIdEnabled'] == true,
+      );
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<UserSession> verify2fa({
+    required String preAuthToken,
+    String? codigoOtp,
+    bool useFaceId = false,
+    String? faceIdProof,
+    required String deviceInfo,
+  }) async {
+    try {
+      final encryptedPayload = useFaceId
+          ? null
+          : InCodeCrypto.encryptWithAntiReplay({'codigoOtp': codigoOtp?.trim() ?? ''});
+
+      final response = await _client.dio.post('/auth/verify-2fa', data: {
+        'preAuthToken': preAuthToken,
+        'codigoOtp': codigoOtp?.trim(),
+        'useFaceId': useFaceId,
+        'faceIdProof': faceIdProof,
+        'deviceInfo': deviceInfo,
+        if (encryptedPayload != null) 'encryptedPayload': encryptedPayload,
+      });
+
+      return _persistSessionFromResponse(Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<UserSession> loginWithFaceId({
+    required String correo,
+    required String faceIdTemplate,
+    required bool forceClosePreviousSession,
+    required String deviceInfo,
+  }) async {
+    try {
+      final encryptedPayload = InCodeCrypto.encryptWithAntiReplay({
+        'correo': correo.trim().toLowerCase(),
+        'faceIdTemplate': faceIdTemplate,
+        'forceClosePreviousSession': forceClosePreviousSession,
+        'deviceInfo': deviceInfo,
+      });
+
+      final response = await _client.dio.post('/auth/face-id/login', data: {
+        'correo': correo.trim().toLowerCase(),
+        'faceIdTemplate': faceIdTemplate,
+        'forceClosePreviousSession': forceClosePreviousSession,
+        'deviceInfo': deviceInfo,
+        'encryptedPayload': encryptedPayload,
+      });
+
+      return _persistSessionFromResponse(Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<void> registerFaceId(String faceIdTemplate) async {
+    try {
+      final correo = await _storage.getCorreo();
+      await _client.dio.post('/auth/face-id/register', data: {
+        'faceIdTemplate': faceIdTemplate,
+      });
+      if (correo != null) {
+        await _storage.saveFaceIdTemplate(correo, faceIdTemplate);
+      }
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<UserSession?> restoreSession() async {
+    final token = await _storage.getToken();
+    if (token == null || token.isEmpty) {
+      return null;
+    }
+    try {
+      final response = await _client.dio.get('/auth/session-status');
+      final data = Map<String, dynamic>.from(response.data as Map);
+      if (data['active'] != true) {
+        await _storage.clearSession();
+        return null;
+      }
+      return UserSession(
+        token: token,
+        correo: data['correo']?.toString() ?? '',
+        clienteId: (data['clienteId'] as num?)?.toInt(),
+        nombreCliente: data['nombreCliente']?.toString() ?? 'Cliente',
+        numCuenta: data['numCuenta']?.toString() ?? '',
+        saldoDisponible: (data['saldoDisponible'] as num?)?.toDouble() ?? 0.0,
+        sessionId: data['sessionId']?.toString() ?? '',
+        faceIdEnabled: data['faceIdEnabled'] == true,
+      );
+    } on DioException catch (e) {
+      await _storage.clearSession();
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<void> logout() async {
+    try {
+      await _client.dio.post('/auth/logout');
+    } catch (_) {
+      // Limpia almacenamiento local aunque la red falle
+    } finally {
+      await _storage.clearSession();
+    }
+  }
+
+  Future<UserSession> _persistSessionFromResponse(Map<String, dynamic> data) async {
+    final token = data['token']?.toString() ?? '';
+    final correo = data['correo']?.toString() ?? '';
+    final sessionId = data['sessionId']?.toString() ?? '';
+    final numCuenta = data['numCuenta']?.toString() ?? '';
+
+    await _storage.saveSession(
+      token: token,
+      correo: correo,
+      sessionId: sessionId,
+      numCuenta: numCuenta,
+    );
+
+    return UserSession(
+      token: token,
+      correo: correo,
+      clienteId: (data['clienteId'] as num?)?.toInt(),
+      nombreCliente: data['nombreCliente']?.toString() ?? correo,
+      numCuenta: numCuenta,
+      saldoDisponible: (data['saldoDisponible'] as num?)?.toDouble() ?? 0.0,
+      sessionId: sessionId,
+      faceIdEnabled: data['faceIdEnabled'] == true,
+    );
+  }
+}
