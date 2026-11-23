@@ -84,7 +84,7 @@ public class CatalogoProductoService {
             String texto = response.getMensaje().getTexto();
             log.info("Respuesta del proveedor GestoPago: CODIGO='{}', TEXTO='{}'", codigo, texto);
 
-            if (codigo != null && !codigo.equals("01") && !codigo.equals("1")) {
+            if (codigo != null && !codigo.equals("01") && !codigo.equals("1") && !codigo.equals("05")) {
                 throw new GestoPagoIntegrationException("Error en catálogo del proveedor GestoPago: " + texto);
             }
         }

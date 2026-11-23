@@ -8,13 +8,15 @@ import com.proyecto.servicios.entity.cliente.Usuario;
 import com.proyecto.servicios.repositorys.catalogo.ProductoMongoRepository;
 import com.proyecto.servicios.repositorys.cliente.ClienteRepository;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
-import com.proyecto.servicios.repositorys.cliente.DomicilioRepository;
 import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
 import com.proyecto.servicios.service.CatalogoProductoService;
+import com.proyecto.servicios.service.GestoPagoTokenService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -31,29 +33,36 @@ public class DemoSeedConfig implements CommandLineRunner {
 
     private final UsuarioRepository usuarioRepository;
     private final ClienteRepository clienteRepository;
-    private final DomicilioRepository domicilioRepository;
     private final CuentaRepository cuentaRepository;
     private final ProductoMongoRepository productoMongoRepository;
     private final CatalogoProductoService catalogoService;
+    private final GestoPagoTokenService tokenService;
     private final PasswordEncoder passwordEncoder;
+
+    @Value("${gestopago.auth.id-distribuidor:83}")
+    private Integer idDistribuidor;
+
+    @Value("${gestopago.auth.codigo-dispositivo:GPS83-TPV-17}")
+    private String codigoDispositivo;
 
     public DemoSeedConfig(UsuarioRepository usuarioRepository,
                           ClienteRepository clienteRepository,
-                          DomicilioRepository domicilioRepository,
                           CuentaRepository cuentaRepository,
                           ProductoMongoRepository productoMongoRepository,
                           CatalogoProductoService catalogoService,
+                          GestoPagoTokenService tokenService,
                           PasswordEncoder passwordEncoder) {
         this.usuarioRepository = usuarioRepository;
         this.clienteRepository = clienteRepository;
-        this.domicilioRepository = domicilioRepository;
         this.cuentaRepository = cuentaRepository;
         this.productoMongoRepository = productoMongoRepository;
         this.catalogoService = catalogoService;
+        this.tokenService = tokenService;
         this.passwordEncoder = passwordEncoder;
     }
 
     @Override
+    @Transactional
     public void run(String... args) {
         seedDemoUsuario();
         seedCatalogoInicial();
@@ -65,7 +74,8 @@ public class DemoSeedConfig implements CommandLineRunner {
             return;
         }
         try {
-            Domicilio dom = domicilioRepository.save(Domicilio.builder()
+            // Domicilio se persiste por cascada CascadeType.ALL en Cliente (evita detached entity)
+            Domicilio dom = Domicilio.builder()
                     .calle("Av. Paseo de la Reforma")
                     .numeroExterior("250")
                     .colonia("Juárez")
@@ -73,7 +83,7 @@ public class DemoSeedConfig implements CommandLineRunner {
                     .estado("Ciudad de México")
                     .codigoPostal("06600")
                     .pais("México")
-                    .build());
+                    .build();
 
             Cliente cliente = clienteRepository.save(Cliente.builder()
                     .domicilio(dom)
@@ -119,10 +129,13 @@ public class DemoSeedConfig implements CommandLineRunner {
 
     private void seedCatalogoInicial() {
         try {
-            if (productoMongoRepository.count() > 0) {
+            if (productoMongoRepository.count() > 10) {
                 return;
             }
             try {
+                if (tokenService.obtenerTokenActivo(idDistribuidor, codigoDispositivo).isEmpty()) {
+                    tokenService.renovarToken();
+                }
                 List<ProductoDocument> synced = catalogoService.sincronizarCatalogo();
                 if (!synced.isEmpty()) {
                     return;
@@ -131,6 +144,9 @@ public class DemoSeedConfig implements CommandLineRunner {
                 log.warn("No fue posible sincronizar catálogo remoto en arranque ({}). Cargando productos oficiales de referencia PuntoRed.", ex.getMessage());
             }
 
+            if (productoMongoRepository.count() > 0) {
+                return;
+            }
             LocalDateTime now = LocalDateTime.now();
             productoMongoRepository.saveAll(List.of(
                     ProductoDocument.builder().idProducto(582).idServicio(133).servicio("Telcel").producto("Recarga Telcel $100")
