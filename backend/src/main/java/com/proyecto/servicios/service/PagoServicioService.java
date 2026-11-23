@@ -298,10 +298,10 @@ public class PagoServicioService {
             }
             return PagoServicioRequest.builder()
                     .numCuenta(root.hasNonNull("numCuenta") ? root.get("numCuenta").asText() : request.getNumCuenta())
-                    .idServicio(root.hasNonNull("idServicio") ? root.get("idServicio").asInt() : request.getIdServicio())
-                    .idProducto(root.hasNonNull("idProducto") ? root.get("idProducto").asInt() : request.getIdProducto())
+                    .idServicio(root.hasNonNull("idServicio") ? Integer.valueOf(root.get("idServicio").asInt()) : request.getIdServicio())
+                    .idProducto(root.hasNonNull("idProducto") ? Integer.valueOf(root.get("idProducto").asInt()) : request.getIdProducto())
                     .precio(root.hasNonNull("precio") ? new BigDecimal(root.get("precio").asText()) : request.getPrecio())
-                    .distribuidor(root.hasNonNull("distribuidor") ? root.get("distribuidor").asInt() : request.getDistribuidor())
+                    .distribuidor(root.hasNonNull("distribuidor") ? Integer.valueOf(root.get("distribuidor").asInt()) : request.getDistribuidor())
                     .telefonoReferencia(root.hasNonNull("telefonoReferencia") ? root.get("telefonoReferencia").asText() : request.getTelefonoReferencia())
                     .bandera(root.hasNonNull("bandera") ? root.get("bandera").asText() : request.getBandera())
                     .pin(root.hasNonNull("pin") ? root.get("pin").asText() : request.getPin())
@@ -311,6 +311,7 @@ public class PagoServicioService {
         } catch (TokenValidationException e) {
             throw e;
         } catch (Exception e) {
+            log.warn("Error al resolver payload cifrado de compra: {}", e.getMessage());
             throw new ValidacionNegocioException("No fue posible descifrar la orden de compra firmada.");
         }
     }

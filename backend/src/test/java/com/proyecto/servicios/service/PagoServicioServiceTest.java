@@ -226,6 +226,30 @@ class PagoServicioServiceTest {
     }
 
     @Test
+    @DisplayName("Debe descifrar encryptedPayload sin distribuidor ni faceIdProof y procesar el pago")
+    void testPayloadCifradoSinDistribuidor() {
+        AesEncryptionUtil aes = new AesEncryptionUtil();
+        String json = String.format(
+                "{\"numCuenta\":\"%s\",\"idServicio\":71,\"idProducto\":200,\"precio\":100.00,"
+                        + "\"telefonoReferencia\":\"5512345678\",\"bandera\":\"SIN_REFERENCIA\","
+                        + "\"pin\":\"Password123*\",\"randomString\":\"TX-ENC-01\",\"nonce\":\"N-ENC-1\",\"timestamp\":%d}",
+                NUM_CUENTA, System.currentTimeMillis());
+        String encrypted = aes.cifrarGestoPagoCbc(
+                json, "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=", "p5ldmBPdd/9pjC0bDC/nSg==");
+
+        when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString())).thenReturn(XML_EXITO);
+        when(cuentaRepository.descontarSaldoSiSuficiente(eq(NUM_CUENTA), any(BigDecimal.class))).thenReturn(1);
+
+        PagoServicioRequest req = PagoServicioRequest.builder()
+                .numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
+                .precio(new BigDecimal("100.00")).telefonoReferencia("5512345678")
+                .bandera("SIN_REFERENCIA").randomString("TX-ENC-01").encryptedPayload(encrypted).build();
+
+        PagoServicioResponseDto resp = servicio.procesarPagoServicio(req, "carlos@example.com");
+        assertEquals("EXITOSA", resp.getEstatus());
+    }
+
+    @Test
     @DisplayName("Consultar transacciones con paginación y filtros")
     void testConsultarTransacciones() {
         when(transaccionRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
