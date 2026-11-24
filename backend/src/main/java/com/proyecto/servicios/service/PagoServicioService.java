@@ -30,6 +30,7 @@ import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
 import com.proyecto.servicios.security.jwt.TokenValidationException;
 import com.proyecto.servicios.specification.TransaccionServicioSpecification;
 import com.proyecto.servicios.util.AesEncryptionUtil;
+import com.proyecto.servicios.util.FaceBiometricMatcher;
 import com.proyecto.servicios.util.JaxbXmlParser;
 import feign.FeignException;
 import feign.RetryableException;
@@ -409,7 +410,14 @@ public class PagoServicioService {
         boolean autorizadoPorFaceId = request.getFaceIdProof() != null && !request.getFaceIdProof().isBlank()
                 && Boolean.TRUE.equals(usuario.getFaceIdEnabled())
                 && usuario.getFaceIdTemplate() != null
-                && passwordEncoder.matches(request.getFaceIdProof().trim(), usuario.getFaceIdTemplate());
+                && FaceBiometricMatcher.matches(
+                        request.getFaceIdProof().trim(),
+                        usuario.getFaceIdTemplate(),
+                        aesUtil,
+                        aesSecretKey,
+                        aesIv,
+                        passwordEncoder
+                );
 
         boolean autorizadoPorPin = request.getPin() != null && !request.getPin().isBlank()
                 && passwordEncoder.matches(request.getPin().trim(), usuario.getPassword());

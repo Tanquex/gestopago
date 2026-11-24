@@ -25,6 +25,15 @@ abstract class AuthRepository {
 
   Future<void> registerFaceId(String faceIdTemplate);
 
+  Future<RegistrationResult> register(Map<String, dynamic> payload);
+
+  Future<RegistrationResult> recoverAccess({
+    required String correo,
+    required String curp,
+    required String rfc,
+    required String newPassword,
+  });
+
   Future<UserSession?> restoreSession();
 
   Future<void> logout();

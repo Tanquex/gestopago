@@ -101,5 +101,30 @@ void main() {
         ),
       ],
     );
+
+    blocTest<AuthCubit, AuthState>(
+      'register emite AuthRegistrationSuccess con cuenta y secreto TOTP único',
+      build: () {
+        const regResult = RegistrationResult(
+          clienteId: 2,
+          correo: 'nuevo@gestopago.com',
+          nombreCompleto: 'Ana López',
+          numCuenta: '4152111122223333',
+          saldoDisponible: 5000.0,
+          totpSecret: 'MFRGGZDFMZTWQ2LK',
+          otpauthUri: 'otpauth://totp/GestoPago:nuevo@gestopago.com?secret=MFRGGZDFMZTWQ2LK',
+          mensaje: 'Cuenta creada',
+        );
+        when(() => mockRepo.register(any())).thenAnswer((_) async => regResult);
+        return AuthCubit(repository: mockRepo);
+      },
+      act: (cubit) => cubit.register({'correo': 'nuevo@gestopago.com'}),
+      expect: () => [
+        AuthLoading(),
+        isA<AuthRegistrationSuccess>()
+            .having((s) => s.result.numCuenta, 'numCuenta', '4152111122223333')
+            .having((s) => s.result.totpSecret, 'totpSecret', 'MFRGGZDFMZTWQ2LK'),
+      ],
+    );
   });
 }

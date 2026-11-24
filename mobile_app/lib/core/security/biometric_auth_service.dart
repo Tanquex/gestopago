@@ -1,19 +1,26 @@
+import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:crypto/crypto.dart';
-import 'dart:convert';
+import '../storage/secure_storage_service.dart';
 
+/// Servicio de biometría hardware real (Face ID / Touch ID / BiometricPrompt).
+/// Nunca aprueba sin validación real del sistema operativo ni genera llaves predecibles por correo.
 class BiometricAuthService {
   final LocalAuthentication _localAuth;
+  final SecureStorageService _storage;
 
-  BiometricAuthService({LocalAuthentication? localAuth})
-      : _localAuth = localAuth ?? LocalAuthentication();
+  BiometricAuthService({
+    LocalAuthentication? localAuth,
+    SecureStorageService? storage,
+  })  : _localAuth = localAuth ?? LocalAuthentication(),
+        _storage = storage ?? SecureStorageService();
 
   Future<bool> isDeviceSupported() async {
     try {
       final supported = await _localAuth.isDeviceSupported();
       final canCheck = await _localAuth.canCheckBiometrics;
-      return supported || canCheck;
+      final available = await _localAuth.getAvailableBiometrics();
+      return supported && canCheck && available.isNotEmpty;
     } on PlatformException {
       return false;
     } catch (_) {
@@ -22,7 +29,7 @@ class BiometricAuthService {
   }
 
   Future<bool> authenticateWithNativeFaceId({
-    String reason = 'Verifica tu identidad con Face ID para autorizar la operación',
+    String reason = 'Verifica tu identidad biométrica para autorizar la operación',
   }) async {
     try {
       final supported = await isDeviceSupported();
@@ -43,10 +50,35 @@ class BiometricAuthService {
     }
   }
 
-  /// Genera un descriptor biométrico determinista por usuario/dispositivo para validar contra el servidor.
-  String buildDeviceFaceDescriptor(String correo) {
+  /// Genera una llave criptográfica aleatoria de 256 bits (HWBIO:<64-hex>)
+  /// protegida en KeyChain/KeyStore después de validar biometría hardware real.
+  String generateRandomHardwareKey() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(32, (_) => rng.nextInt(256));
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return 'HWBIO:$hex';
+  }
+
+  Future<String?> authenticateAndEnroll(String correo) async {
+    final ok = await authenticateWithNativeFaceId(
+      reason: 'Confirma tu rostro o huella para vincular Face ID en este dispositivo',
+    );
+    if (!ok) return null;
+    final key = generateRandomHardwareKey();
+    await _storage.saveFaceIdTemplate(correo.trim().toLowerCase(), key);
+    return key;
+  }
+
+  Future<String?> authenticateAndReadKey(String correo) async {
     final normalized = correo.trim().toLowerCase();
-    final digest = sha256.convert(utf8.encode('GESTOPAGO-FACEID::$normalized::FLUTTER-BIO-V1'));
-    return 'FACEID-$digest';
+    final storedKey = await _storage.getFaceIdTemplate(normalized);
+    if (storedKey == null || !storedKey.startsWith('HWBIO:')) {
+      return null;
+    }
+    final ok = await authenticateWithNativeFaceId(
+      reason: 'Verifica tu identidad biométrica registrada para continuar',
+    );
+    if (!ok) return null;
+    return storedKey;
   }
 }

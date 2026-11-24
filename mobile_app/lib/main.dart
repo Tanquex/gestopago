@@ -114,6 +114,7 @@ class _AuthenticatedShellState extends State<_AuthenticatedShell> {
       context,
       correo: widget.session.correo,
       biometricService: widget.biometricService,
+      isEnrollment: true,
       title: 'Registrar Face ID en tu cuenta',
     );
     if (descriptor != null && mounted) {

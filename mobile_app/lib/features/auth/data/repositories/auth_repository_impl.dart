@@ -60,16 +60,17 @@ class AuthRepositoryImpl implements AuthRepository {
   }) async {
     try {
       final encryptedPayload = useFaceId
-          ? null
+          ? InCodeCrypto.encryptWithAntiReplay({
+              'useFaceId': true,
+              'faceIdProof': faceIdProof ?? '',
+            })
           : InCodeCrypto.encryptWithAntiReplay({'codigoOtp': codigoOtp?.trim() ?? ''});
 
       final response = await _client.dio.post('/auth/verify-2fa', data: {
         'preAuthToken': preAuthToken,
-        'codigoOtp': codigoOtp?.trim(),
         'useFaceId': useFaceId,
-        'faceIdProof': faceIdProof,
         'deviceInfo': deviceInfo,
-        if (encryptedPayload != null) 'encryptedPayload': encryptedPayload,
+        'encryptedPayload': encryptedPayload,
       });
 
       return _persistSessionFromResponse(Map<String, dynamic>.from(response.data as Map));
@@ -111,8 +112,12 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<void> registerFaceId(String faceIdTemplate) async {
     try {
       final correo = await _storage.getCorreo();
+      final encryptedPayload = InCodeCrypto.encryptWithAntiReplay({
+        'faceIdTemplate': faceIdTemplate,
+      });
       await _client.dio.post('/auth/face-id/register', data: {
         'faceIdTemplate': faceIdTemplate,
+        'encryptedPayload': encryptedPayload,
       });
       if (correo != null) {
         await _storage.saveFaceIdTemplate(correo, faceIdTemplate);
@@ -120,6 +125,54 @@ class AuthRepositoryImpl implements AuthRepository {
     } on DioException catch (e) {
       throw _client.mapDioError(e);
     }
+  }
+
+  @override
+  Future<RegistrationResult> register(Map<String, dynamic> payload) async {
+    try {
+      final response = await _client.dio.post('/auth/register', data: payload);
+      return _mapRegistrationResult(Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<RegistrationResult> recoverAccess({
+    required String correo,
+    required String curp,
+    required String rfc,
+    required String newPassword,
+  }) async {
+    try {
+      final cleanEmail = correo.trim().toLowerCase();
+      final encryptedPayload = InCodeCrypto.encryptWithAntiReplay({
+        'correo': cleanEmail,
+        'curp': curp.trim().toUpperCase(),
+        'rfc': rfc.trim().toUpperCase(),
+        'newPassword': newPassword,
+      });
+      final response = await _client.dio.post('/auth/recover-access', data: {
+        'correo': cleanEmail,
+        'encryptedPayload': encryptedPayload,
+      });
+      return _mapRegistrationResult(Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  RegistrationResult _mapRegistrationResult(Map<String, dynamic> data) {
+    return RegistrationResult(
+      clienteId: (data['clienteId'] as num?)?.toInt(),
+      correo: data['correo']?.toString() ?? '',
+      nombreCompleto: data['nombreCompleto']?.toString() ?? '',
+      numCuenta: data['numCuenta']?.toString() ?? '',
+      saldoDisponible: (data['saldoDisponible'] as num?)?.toDouble() ?? 0.0,
+      totpSecret: data['totpSecret']?.toString() ?? '',
+      otpauthUri: data['otpauthUri']?.toString() ?? '',
+      mensaje: data['mensaje']?.toString() ?? '',
+    );
   }
 
   @override

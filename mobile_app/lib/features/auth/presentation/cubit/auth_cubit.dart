@@ -61,6 +61,13 @@ class AuthError extends AuthState {
   List<Object?> get props => [message];
 }
 
+class AuthRegistrationSuccess extends AuthState {
+  final RegistrationResult result;
+  const AuthRegistrationSuccess(this.result);
+  @override
+  List<Object?> get props => [result];
+}
+
 class AuthCubit extends Cubit<AuthState> {
   final AuthRepository _repo;
   bool _inFlight = false;
@@ -184,6 +191,52 @@ class AuthCubit extends Cubit<AuthState> {
     if (current is! AuthAuthenticated) return;
     await _repo.registerFaceId(faceIdTemplate);
     emit(AuthAuthenticated(current.session.copyWith(faceIdEnabled: true)));
+  }
+
+  Future<void> register(Map<String, dynamic> payload) async {
+    if (_inFlight) return;
+    _inFlight = true;
+    emit(AuthLoading());
+    try {
+      final result = await _repo.register(payload);
+      emit(AuthRegistrationSuccess(result));
+    } on AppException catch (e) {
+      emit(AuthError(e.message));
+    } catch (_) {
+      emit(const AuthError('No fue posible completar el registro.'));
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  Future<void> recoverAccess({
+    required String correo,
+    required String curp,
+    required String rfc,
+    required String newPassword,
+  }) async {
+    if (_inFlight) return;
+    _inFlight = true;
+    emit(AuthLoading());
+    try {
+      final result = await _repo.recoverAccess(
+        correo: correo,
+        curp: curp,
+        rfc: rfc,
+        newPassword: newPassword,
+      );
+      emit(AuthRegistrationSuccess(result));
+    } on AppException catch (e) {
+      emit(AuthError(e.message));
+    } catch (_) {
+      emit(const AuthError('No fue posible recuperar el acceso.'));
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  void backToLogin() {
+    emit(const AuthUnauthenticated());
   }
 
   void updateSaldo(double nuevoSaldo) {

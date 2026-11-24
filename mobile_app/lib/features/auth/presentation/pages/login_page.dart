@@ -3,6 +3,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/security/biometric_auth_service.dart';
 import '../../../../core/widgets/face_id_scanner_sheet.dart';
 import '../cubit/auth_cubit.dart';
+import 'recover_access_page.dart';
+import 'register_page.dart';
 
 class LoginPage extends StatefulWidget {
   final BiometricAuthService biometricService;
@@ -15,8 +17,8 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
-  final _emailCtrl = TextEditingController(text: 'demo@gestopago.com');
-  final _passCtrl = TextEditingController(text: 'Password123*');
+  final _emailCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
   bool _obscure = true;
 
   @override
@@ -238,6 +240,28 @@ class _LoginPageState extends State<LoginPage> {
                                           borderRadius: BorderRadius.circular(14),
                                         ),
                                       ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        TextButton(
+                                          onPressed: loading
+                                              ? null
+                                              : () => Navigator.of(context).push(
+                                                    MaterialPageRoute(builder: (_) => const RegisterPage()),
+                                                  ),
+                                          child: const Text('Crear cuenta nueva'),
+                                        ),
+                                        TextButton(
+                                          onPressed: loading
+                                              ? null
+                                              : () => Navigator.of(context).push(
+                                                    MaterialPageRoute(builder: (_) => const RecoverAccessPage()),
+                                                  ),
+                                          child: const Text('Recuperar acceso'),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 );

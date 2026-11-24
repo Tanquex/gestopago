@@ -45,8 +45,9 @@ export const DashboardPage: React.FC = () => {
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
+  const [detailTx, setDetailTx] = useState<PaymentResult | null>(null);
   const [referencia, setReferencia] = useState('');
-  const [pin, setPin] = useState('Password123*');
+  const [pin, setPin] = useState('');
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const purchaseLockRef = useRef(false);
   const [purchaseOutcome, setPurchaseOutcome] = useState<{
@@ -242,7 +243,8 @@ export const DashboardPage: React.FC = () => {
 
   const handleEnrollFaceId = async (descriptor: string) => {
     setFaceEnrollOpen(false);
-    await apiClient.post('/auth/face-id/register', { faceIdTemplate: descriptor });
+    const encryptedPayload = encryptWithAntiReplay({ faceIdTemplate: descriptor });
+    await apiClient.post('/auth/face-id/register', { faceIdTemplate: descriptor, encryptedPayload });
     setSession((prev) => {
       if (!prev) return prev;
       const updated = { ...prev, faceIdEnabled: true };
@@ -461,7 +463,11 @@ export const DashboardPage: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {history.map((item) => (
-                      <tr key={item.idTransaccion} className="hover:bg-slate-50">
+                      <tr
+                        key={item.idTransaccion}
+                        onClick={() => setDetailTx(item)}
+                        className="cursor-pointer hover:bg-sky-50/70"
+                      >
                         <td className="px-4 py-3 text-xs text-slate-500">
                           {item.fechaTransaccion
                             ? new Date(item.fechaTransaccion).toLocaleString('es-MX')
@@ -613,6 +619,38 @@ export const DashboardPage: React.FC = () => {
                 Cerrar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {detailTx && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center gap-2 text-emerald-700">
+              <CheckCircle2 className="h-6 w-6" />
+              <h3 className="text-lg font-extrabold text-slate-900">Detalle de Operación Exitosa</h3>
+            </div>
+            <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs">
+              <p><span className="font-semibold text-slate-500">Servicio / Producto:</span> <span className="font-bold text-slate-900">{detailTx.nombreServicio} — {detailTx.nombreProducto}</span></p>
+              <p><span className="font-semibold text-slate-500">Fecha y hora:</span> {detailTx.fechaTransaccion ? new Date(detailTx.fechaTransaccion).toLocaleString('es-MX') : '-'}</p>
+              <p><span className="font-semibold text-slate-500">Referencia / Teléfono:</span> <span className="font-mono">{detailTx.telefonoReferencia}</span></p>
+              <p><span className="font-semibold text-slate-500">Folio proveedor:</span> <span className="font-mono">{detailTx.folioProveedor || detailTx.randomString}</span></p>
+              <p><span className="font-semibold text-slate-500">Autorización:</span> <span className="font-mono">{detailTx.autorizacionProveedor || 'N/A'}</span></p>
+              <p><span className="font-semibold text-slate-500">Importe:</span> <span className="font-bold text-emerald-700">{formatMoney(detailTx.precio)}</span></p>
+              {detailTx.pinDigital && (
+                <p><span className="font-semibold text-slate-500">PIN digital:</span> <span className="font-mono font-bold text-sky-700">{detailTx.pinDigital}</span></p>
+              )}
+              {detailTx.leyendaCanje && (
+                <p className="text-slate-600">{detailTx.leyendaCanje}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setDetailTx(null)}
+              className="mt-4 w-full rounded-xl bg-slate-900 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
+            >
+              Cerrar detalle
+            </button>
           </div>
         </div>
       )}

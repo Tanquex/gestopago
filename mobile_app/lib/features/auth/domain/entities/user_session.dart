@@ -58,3 +58,28 @@ class PreAuthChallenge extends Equatable {
   @override
   List<Object?> get props => [preAuthToken, correo, totpSecret, demoCurrentOtpHint, faceIdEnabled];
 }
+
+class RegistrationResult extends Equatable {
+  final int? clienteId;
+  final String correo;
+  final String nombreCompleto;
+  final String numCuenta;
+  final double saldoDisponible;
+  final String totpSecret;
+  final String otpauthUri;
+  final String mensaje;
+
+  const RegistrationResult({
+    this.clienteId,
+    required this.correo,
+    required this.nombreCompleto,
+    required this.numCuenta,
+    required this.saldoDisponible,
+    required this.totpSecret,
+    required this.otpauthUri,
+    required this.mensaje,
+  });
+
+  @override
+  List<Object?> get props => [clienteId, correo, numCuenta, totpSecret];
+}

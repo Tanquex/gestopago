@@ -18,6 +18,17 @@ export interface PreAuthChallenge {
   faceIdEnabled: boolean;
 }
 
+export interface RegisterResponse {
+  clienteId: number;
+  correo: string;
+  nombreCompleto: string;
+  numCuenta: string;
+  saldoDisponible: number;
+  totpSecret: string;
+  otpauthUri: string;
+  mensaje: string;
+}
+
 export interface ProductItem {
   idProducto: number;
   idServicio: number;

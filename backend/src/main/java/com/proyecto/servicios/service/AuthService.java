@@ -3,14 +3,22 @@ package com.proyecto.servicios.service;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.proyecto.servicios.entity.cliente.Cliente;
 import com.proyecto.servicios.entity.cliente.Cuenta;
 import com.proyecto.servicios.entity.cliente.SecurityNonce;
 import com.proyecto.servicios.entity.cliente.Usuario;
 import com.proyecto.servicios.exception.CredencialesInvalidasException;
 import com.proyecto.servicios.exception.SessionAlreadyActiveException;
+import com.proyecto.servicios.exception.TooManyRequestsException;
+import com.proyecto.servicios.exception.ValidacionNegocioException;
+import com.proyecto.servicios.model.cliente.ClienteResponseDto;
+import com.proyecto.servicios.model.cliente.CuentaResponseDto;
 import com.proyecto.servicios.model.cliente.FaceIdRequest;
 import com.proyecto.servicios.model.cliente.LoginRequest;
 import com.proyecto.servicios.model.cliente.LoginResponse;
+import com.proyecto.servicios.model.cliente.RecoverAccessRequest;
+import com.proyecto.servicios.model.cliente.RegisterResponse;
+import com.proyecto.servicios.model.cliente.RegistroClienteRequest;
 import com.proyecto.servicios.model.cliente.SessionStatusResponse;
 import com.proyecto.servicios.model.cliente.Verify2faRequest;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
@@ -21,6 +29,7 @@ import com.proyecto.servicios.security.jwt.JwtValidator;
 import com.proyecto.servicios.security.jwt.KeycloakJwtDecoder;
 import com.proyecto.servicios.security.jwt.TokenValidationException;
 import com.proyecto.servicios.util.AesEncryptionUtil;
+import com.proyecto.servicios.util.FaceBiometricMatcher;
 import com.proyecto.servicios.util.TotpUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,9 +40,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @Slf4j
@@ -42,16 +54,22 @@ public class AuthService {
     private static final String MSG_CREDENCIALES_INVALIDAS = "Credenciales inválidas o usuario inactivo.";
     private static final int MAX_2FA_INTENTOS = 5;
     private static final int LOCKOUT_MINUTOS = 5;
+    private static final int RATE_LIMIT_MAX_REQUESTS = 12;
+    private static final long RATE_LIMIT_WINDOW_SECONDS = 60L;
+    private static final String PASSWORD_REGEX =
+            "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&._#\\-])[A-Za-z\\d@$!%*?&._#\\-]{8,}$";
 
     private final UsuarioRepository usuarioRepository;
     private final CuentaRepository cuentaRepository;
     private final SecurityNonceRepository nonceRepository;
+    private final ClienteService clienteService;
     private final PasswordEncoder passwordEncoder;
     private final KeycloakJwtDecoder jwtDecoder;
     private final JwtValidator jwtValidator;
     private final JwtSecurityProperties jwtProperties;
     private final AesEncryptionUtil aesUtil;
     private final ObjectMapper objectMapper;
+    private final ConcurrentHashMap<String, Deque<Instant>> rateLimitBuckets = new ConcurrentHashMap<>();
 
     @Value("${gestopago.aes.secret-key:HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=}")
     private String aesSecretKey;
@@ -62,6 +80,7 @@ public class AuthService {
     public AuthService(UsuarioRepository usuarioRepository,
                        CuentaRepository cuentaRepository,
                        SecurityNonceRepository nonceRepository,
+                       ClienteService clienteService,
                        PasswordEncoder passwordEncoder,
                        KeycloakJwtDecoder jwtDecoder,
                        JwtValidator jwtValidator,
@@ -71,6 +90,7 @@ public class AuthService {
         this.usuarioRepository = usuarioRepository;
         this.cuentaRepository = cuentaRepository;
         this.nonceRepository = nonceRepository;
+        this.clienteService = clienteService;
         this.passwordEncoder = passwordEncoder;
         this.jwtDecoder = jwtDecoder;
         this.jwtValidator = jwtValidator;
@@ -83,6 +103,7 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         CredencialesExtraidas creds = extraerCredenciales(request);
         String correo = creds.correo().trim().toLowerCase();
+        verificarRateLimit("login:" + correo);
         log.info("Intento de autenticación para usuario: {}", correo);
 
         Usuario usuario = usuarioRepository.findByCorreo(correo)
@@ -118,7 +139,7 @@ public class AuthService {
         }
 
         if (usuario.getTotpSecret() == null || usuario.getTotpSecret().isBlank()) {
-            usuario.setTotpSecret("JBSWY3DPEHPK3PXP");
+            usuario.setTotpSecret(TotpUtil.generateSecret());
             usuarioRepository.save(usuario);
         }
 
@@ -158,6 +179,7 @@ public class AuthService {
         jwtValidator.validatePreAuthToken(preAuth);
 
         String correo = preAuth.getSubject().trim().toLowerCase();
+        verificarRateLimit("2fa:" + correo);
         Usuario usuario = usuarioRepository.findByCorreo(correo)
                 .orElseThrow(() -> new CredencialesInvalidasException(MSG_CREDENCIALES_INVALIDAS));
 
@@ -172,12 +194,14 @@ public class AuthService {
 
         boolean verificadoPorFaceId = false;
         if (Boolean.TRUE.equals(request.getUseFaceId())) {
+            String faceIdProof = extraerFaceIdProof2fa(request);
             if (!Boolean.TRUE.equals(usuario.getFaceIdEnabled()) || usuario.getFaceIdTemplate() == null) {
                 throw new CredencialesInvalidasException("Face ID no está registrado para este usuario.");
             }
-            if (request.getFaceIdProof() == null || !passwordEncoder.matches(request.getFaceIdProof(), usuario.getFaceIdTemplate())) {
+            if (!FaceBiometricMatcher.matches(
+                    faceIdProof, usuario.getFaceIdTemplate(), aesUtil, aesSecretKey, aesIv, passwordEncoder)) {
                 registrarIntentoFallido(usuario);
-                throw new CredencialesInvalidasException("Verificación biométrica Face ID inválida.");
+                throw new CredencialesInvalidasException("El rostro no coincide con el perfil biométrico registrado.");
             }
             verificadoPorFaceId = true;
         } else {
@@ -204,22 +228,24 @@ public class AuthService {
         Usuario usuario = usuarioRepository.findByCorreo(correoAutenticado.trim().toLowerCase())
                 .orElseThrow(() -> new CredencialesInvalidasException(MSG_CREDENCIALES_INVALIDAS));
 
-        String template = resolverFaceIdTemplate(request);
-        usuario.setFaceIdTemplate(passwordEncoder.encode(template));
+        String template = extraerTemplateFaceId(request, correoAutenticado);
+        String encoded = FaceBiometricMatcher.encodeForStorage(
+                template, aesUtil, aesSecretKey, aesIv, passwordEncoder);
+        usuario.setFaceIdTemplate(encoded);
         usuario.setFaceIdEnabled(true);
         usuarioRepository.save(usuario);
 
         return LoginResponse.builder()
                 .correo(usuario.getCorreo())
                 .faceIdEnabled(true)
-                .mensaje("Face ID biométrico registrado y vinculado de forma segura en el servidor.")
+                .mensaje("Face ID biométrico real registrado y vinculado en el servidor.")
                 .build();
     }
 
     @Transactional
     public LoginResponse loginConFaceId(FaceIdRequest request) {
         String correo = request.getCorreo() != null ? request.getCorreo().trim().toLowerCase() : "";
-        String template = resolverFaceIdTemplate(request);
+        String template = request.getFaceIdTemplate();
         String deviceInfo = request.getDeviceInfo();
         boolean forceClose = Boolean.TRUE.equals(request.getForceClosePreviousSession());
 
@@ -239,14 +265,29 @@ public class AuthService {
             }
         }
 
+        if (correo.isBlank() || template == null || template.isBlank()) {
+            throw new CredencialesInvalidasException("El correo y la muestra biométrica Face ID son obligatorios.");
+        }
+        verificarRateLimit("faceid:" + correo);
+
         Usuario usuario = usuarioRepository.findByCorreo(correo)
                 .orElseThrow(() -> new CredencialesInvalidasException(MSG_CREDENCIALES_INVALIDAS));
 
         if (!Boolean.TRUE.equals(usuario.getActivo())
                 || !Boolean.TRUE.equals(usuario.getFaceIdEnabled())
-                || usuario.getFaceIdTemplate() == null
-                || !passwordEncoder.matches(template, usuario.getFaceIdTemplate())) {
-            throw new CredencialesInvalidasException("No se pudo validar Face ID. Verifica tu registro biométrico.");
+                || usuario.getFaceIdTemplate() == null) {
+            throw new CredencialesInvalidasException("Face ID no está habilitado para esta cuenta.");
+        }
+
+        if (usuario.getLockoutUntil() != null && usuario.getLockoutUntil().isAfter(LocalDateTime.now())) {
+            throw new CredencialesInvalidasException(
+                    "Cuenta bloqueada temporalmente por intentos biométricos fallidos.");
+        }
+
+        if (!FaceBiometricMatcher.matches(
+                template, usuario.getFaceIdTemplate(), aesUtil, aesSecretKey, aesIv, passwordEncoder)) {
+            registrarIntentoFallido(usuario);
+            throw new CredencialesInvalidasException("Rostro no reconocido. La muestra biométrica no coincide con el perfil registrado.");
         }
 
         if (jwtProperties.isEnforceSingleSession()
@@ -281,6 +322,109 @@ public class AuthService {
                 .sessionId(usuario.getActiveSessionId())
                 .activeSince(usuario.getActiveSessionAt())
                 .faceIdEnabled(Boolean.TRUE.equals(usuario.getFaceIdEnabled()))
+                .build();
+    }
+
+    @Transactional
+    public RegisterResponse registrarNuevoUsuario(RegistroClienteRequest request) {
+        ClienteResponseDto cliente = clienteService.registrarCliente(request);
+        String correo = cliente.getCorreo().trim().toLowerCase();
+        Usuario usuario = usuarioRepository.findByCorreo(correo)
+                .orElseThrow(() -> new CredencialesInvalidasException("No se pudo localizar el usuario recién creado."));
+
+        if (usuario.getTotpSecret() == null || usuario.getTotpSecret().isBlank()) {
+            usuario.setTotpSecret(TotpUtil.generateSecret());
+            usuarioRepository.save(usuario);
+        }
+
+        String numCuenta = null;
+        BigDecimal saldo = BigDecimal.ZERO;
+        if (cliente.getCuentas() != null && !cliente.getCuentas().isEmpty()) {
+            CuentaResponseDto cuentaPrincipal = cliente.getCuentas().get(0);
+            numCuenta = cuentaPrincipal.getNumeroCuenta();
+            saldo = cuentaPrincipal.getSaldo() != null ? cuentaPrincipal.getSaldo() : BigDecimal.ZERO;
+        }
+
+        return RegisterResponse.builder()
+                .clienteId(cliente.getId())
+                .correo(correo)
+                .nombreCompleto(cliente.getNombreCompleto())
+                .numCuenta(numCuenta)
+                .saldoDisponible(saldo)
+                .totpSecret(usuario.getTotpSecret())
+                .otpauthUri(TotpUtil.buildOtpAuthUri("GestoPago", correo, usuario.getTotpSecret()))
+                .mensaje("Cuenta creada exitosamente. Vincula tu código 2FA en Google Authenticator antes de iniciar sesión.")
+                .build();
+    }
+
+    @Transactional
+    public RegisterResponse recuperarAcceso(RecoverAccessRequest request) {
+        String correo = request.getCorreo() != null ? request.getCorreo().trim().toLowerCase() : "";
+        String curp = request.getCurp() != null ? request.getCurp().trim().toUpperCase() : "";
+        String rfc = request.getRfc() != null ? request.getRfc().trim().toUpperCase() : "";
+        String newPassword = request.getNewPassword();
+
+        if (request.getEncryptedPayload() != null && !request.getEncryptedPayload().isBlank()) {
+            JsonNode node = descifrarYValidarAntiReplay(request.getEncryptedPayload(), correo);
+            if (node.hasNonNull("correo")) {
+                correo = node.get("correo").asText().trim().toLowerCase();
+            }
+            if (node.hasNonNull("curp")) {
+                curp = node.get("curp").asText().trim().toUpperCase();
+            }
+            if (node.hasNonNull("rfc")) {
+                rfc = node.get("rfc").asText().trim().toUpperCase();
+            }
+            if (node.hasNonNull("newPassword")) {
+                newPassword = node.get("newPassword").asText();
+            }
+        }
+
+        if (correo.isBlank() || curp.isBlank() || rfc.isBlank() || newPassword == null || !newPassword.matches(PASSWORD_REGEX)) {
+            throw new ValidacionNegocioException(
+                    "Datos inválidos. Verifica correo, CURP, RFC y una contraseña segura (mínimo 8 caracteres, mayúscula, minúscula, número y símbolo).");
+        }
+        verificarRateLimit("recover:" + correo);
+
+        Usuario usuario = usuarioRepository.findByCorreo(correo)
+                .orElseThrow(() -> new CredencialesInvalidasException(
+                        "Los datos de identidad (correo, CURP y RFC) no coinciden con ningún titular activo."));
+
+        Cliente cliente = usuario.getCliente();
+        if (!Boolean.TRUE.equals(usuario.getActivo())
+                || cliente == null
+                || !Boolean.TRUE.equals(cliente.getActivo())
+                || !curp.equalsIgnoreCase(cliente.getCurp())
+                || !rfc.equalsIgnoreCase(cliente.getRfc())) {
+            throw new CredencialesInvalidasException(
+                    "Los datos de identidad (correo, CURP y RFC) no coinciden con ningún titular activo.");
+        }
+
+        String newTotpSecret = TotpUtil.generateSecret();
+        usuario.setPassword(passwordEncoder.encode(newPassword));
+        usuario.setTotpSecret(newTotpSecret);
+        usuario.setTotpEnabled(true);
+        usuario.setFailed2faAttempts(0);
+        usuario.setLockoutUntil(null);
+        usuario.setLastUsedOtp(null);
+        usuario.setLastUsedOtpAt(null);
+        usuario.setActiveSessionId(null);
+        usuario.setActiveDeviceInfo(null);
+        usuario.setActiveSessionAt(null);
+        usuarioRepository.save(usuario);
+
+        Cuenta cuenta = resolverCuentaPrincipal(cliente.getId());
+        log.info("Acceso y secreto 2FA rotados correctamente para {}", correo);
+
+        return RegisterResponse.builder()
+                .clienteId(cliente.getId())
+                .correo(correo)
+                .nombreCompleto(resolverNombreCliente(usuario))
+                .numCuenta(cuenta != null ? cuenta.getNumeroCuenta() : null)
+                .saldoDisponible(cuenta != null ? cuenta.getSaldo() : BigDecimal.ZERO)
+                .totpSecret(newTotpSecret)
+                .otpauthUri(TotpUtil.buildOtpAuthUri("GestoPago", correo, newTotpSecret))
+                .mensaje("Contraseña y clave 2FA actualizadas correctamente. Escanea el nuevo QR en Google Authenticator.")
                 .build();
     }
 
@@ -379,11 +523,44 @@ public class AuthService {
         return request.getCodigoOtp();
     }
 
-    private String resolverFaceIdTemplate(FaceIdRequest request) {
-        if (request.getFaceIdTemplate() != null && !request.getFaceIdTemplate().isBlank()) {
-            return request.getFaceIdTemplate().trim();
+    private String extraerFaceIdProof2fa(Verify2faRequest request) {
+        if (request.getEncryptedPayload() != null && !request.getEncryptedPayload().isBlank()) {
+            JsonNode node = descifrarYValidarAntiReplay(request.getEncryptedPayload(), "2fa-faceid");
+            if (node.hasNonNull("faceIdProof")) {
+                return node.get("faceIdProof").asText();
+            }
         }
-        throw new CredencialesInvalidasException("La plantilla biométrica Face ID es obligatoria.");
+        return request.getFaceIdProof();
+    }
+
+    private String extraerTemplateFaceId(FaceIdRequest request, String correoContexto) {
+        String template = request.getFaceIdTemplate();
+        if (request.getEncryptedPayload() != null && !request.getEncryptedPayload().isBlank()) {
+            JsonNode node = descifrarYValidarAntiReplay(request.getEncryptedPayload(), correoContexto);
+            if (node.hasNonNull("faceIdTemplate")) {
+                template = node.get("faceIdTemplate").asText();
+            }
+        }
+        if (template == null || template.isBlank()) {
+            throw new CredencialesInvalidasException("La plantilla biométrica Face ID es obligatoria.");
+        }
+        return template.trim();
+    }
+
+    private void verificarRateLimit(String key) {
+        Instant ahora = Instant.now();
+        Instant corte = ahora.minusSeconds(RATE_LIMIT_WINDOW_SECONDS);
+        Deque<Instant> timestamps = rateLimitBuckets.computeIfAbsent(key, k -> new ArrayDeque<>());
+        synchronized (timestamps) {
+            while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(corte)) {
+                timestamps.pollFirst();
+            }
+            if (timestamps.size() >= RATE_LIMIT_MAX_REQUESTS) {
+                throw new TooManyRequestsException(
+                        "Demasiadas solicitudes de autenticación en poco tiempo. Espera 60 segundos.");
+            }
+            timestamps.addLast(ahora);
+        }
     }
 
     /**

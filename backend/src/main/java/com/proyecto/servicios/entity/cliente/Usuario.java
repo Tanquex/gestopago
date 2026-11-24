@@ -1,6 +1,7 @@
 package com.proyecto.servicios.entity.cliente;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.proyecto.servicios.util.TotpUtil;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -44,8 +45,7 @@ public class Usuario {
     private LocalDateTime activeSessionAt;
 
     @Column(name = "totp_secret", length = 64)
-    @Builder.Default
-    private String totpSecret = "JBSWY3DPEHPK3PXP";
+    private String totpSecret;
 
     @Column(name = "totp_enabled", nullable = false)
     @Builder.Default
@@ -85,7 +85,7 @@ public class Usuario {
             this.activo = true;
         }
         if (this.totpSecret == null || this.totpSecret.isBlank()) {
-            this.totpSecret = "JBSWY3DPEHPK3PXP";
+            this.totpSecret = TotpUtil.generateSecret();
         }
         if (this.totpEnabled == null) {
             this.totpEnabled = true;

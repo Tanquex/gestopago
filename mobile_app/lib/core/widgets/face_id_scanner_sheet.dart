@@ -1,18 +1,19 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import '../security/biometric_auth_service.dart';
 
-/// Modal interactivo de escaneo Face ID (usa biometría nativa local_auth si está disponible,
-/// con escáner facial biométrico en vivo como respaldo para emuladores o desktop).
+/// Hoja modal de verificación biométrica estricta.
+/// Exige sensor biométrico real (`local_auth` con `biometricOnly: true`) y llave aleatoria en KeyStore/Keychain.
 class FaceIdScannerSheet extends StatefulWidget {
   final String correo;
   final String title;
+  final bool isEnrollment;
   final BiometricAuthService biometricService;
 
   const FaceIdScannerSheet({
     super.key,
     required this.correo,
     required this.biometricService,
+    this.isEnrollment = false,
     this.title = 'Verificación Biométrica Face ID',
   });
 
@@ -20,6 +21,7 @@ class FaceIdScannerSheet extends StatefulWidget {
     BuildContext context, {
     required String correo,
     required BiometricAuthService biometricService,
+    bool isEnrollment = false,
     String title = 'Verificación Biométrica Face ID',
   }) {
     return showModalBottomSheet<String>(
@@ -29,6 +31,7 @@ class FaceIdScannerSheet extends StatefulWidget {
       builder: (_) => FaceIdScannerSheet(
         correo: correo,
         biometricService: biometricService,
+        isEnrollment: isEnrollment,
         title: title,
       ),
     );
@@ -38,58 +41,64 @@ class FaceIdScannerSheet extends StatefulWidget {
   State<FaceIdScannerSheet> createState() => _FaceIdScannerSheetState();
 }
 
-class _FaceIdScannerSheetState extends State<FaceIdScannerSheet>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _scanController;
-  String _status = 'Iniciando sensor biométrico Face ID...';
+class _FaceIdScannerSheetState extends State<FaceIdScannerSheet> {
+  String _status = 'Solicitando autenticación biométrica del dispositivo...';
+  String? _error;
   bool _verified = false;
 
   @override
   void initState() {
     super.initState();
-    _scanController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
-    _runBiometricFlow();
+    _runStrictBiometricFlow();
   }
 
-  Future<void> _runBiometricFlow() async {
-    final nativeOk = await widget.biometricService.authenticateWithNativeFaceId();
+  Future<void> _runStrictBiometricFlow() async {
+    setState(() {
+      _error = null;
+      _verified = false;
+      _status = 'Solicitando autenticación biométrica del dispositivo...';
+    });
+
+    final supported = await widget.biometricService.isDeviceSupported();
     if (!mounted) return;
-    if (nativeOk) {
-      _completeSuccess();
+    if (!supported) {
+      setState(() {
+        _error =
+            'Este dispositivo o emulador no tiene sensor biométrico configurado. Registra un rostro/huella en Ajustes del dispositivo o usa tu contraseña / código TOTP.';
+      });
       return;
     }
 
-    // Flujo de verificación biométrica en interfaz para dispositivos/emuladores sin sensor hardware
-    setState(() => _status = 'Analizando geometría facial...');
-    await Future.delayed(const Duration(milliseconds: 1500));
-    if (!mounted) return;
-    _completeSuccess();
-  }
+    final key = widget.isEnrollment
+        ? await widget.biometricService.authenticateAndEnroll(widget.correo)
+        : await widget.biometricService.authenticateAndReadKey(widget.correo);
 
-  void _completeSuccess() {
+    if (!mounted) return;
+    if (key == null) {
+      setState(() {
+        _error = widget.isEnrollment
+            ? 'Autenticación biométrica cancelada o rechazada por el sistema.'
+            : 'No se pudo verificar Face ID: llave biométrica no registrada en este dispositivo o verificación rechazada.';
+      });
+      return;
+    }
+
     setState(() {
       _verified = true;
-      _status = 'Rostro verificado correctamente';
+      _status = 'Identidad biométrica confirmada';
     });
-    _scanController.stop();
-    final descriptor = widget.biometricService.buildDeviceFaceDescriptor(widget.correo);
-    Future.delayed(const Duration(milliseconds: 450), () {
-      if (mounted) Navigator.of(context).pop(descriptor);
+    Future.delayed(const Duration(milliseconds: 350), () {
+      if (mounted) Navigator.of(context).pop(key);
     });
-  }
-
-  @override
-  void dispose() {
-    _scanController.dispose();
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = _verified ? const Color(0xFF10B981) : const Color(0xFF38BDF8);
+    final color = _error != null
+        ? const Color(0xFFEF4444)
+        : _verified
+            ? const Color(0xFF10B981)
+            : const Color(0xFF38BDF8);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
@@ -117,61 +126,57 @@ class _FaceIdScannerSheetState extends State<FaceIdScannerSheet>
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 24),
-          SizedBox(
-            width: 150,
-            height: 150,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  width: 140,
-                  height: 140,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: color, width: 3),
-                    color: color.withValues(alpha: 0.1),
-                  ),
-                  child: Icon(
-                    _verified ? Icons.verified_user_rounded : Icons.face_retouching_natural,
-                    size: 72,
-                    color: color,
-                  ),
-                ),
-                if (!_verified)
-                  AnimatedBuilder(
-                    animation: _scanController,
-                    builder: (_, __) {
-                      return Positioned(
-                        top: 15 + (_scanController.value * 110),
-                        left: 16,
-                        right: 16,
-                        child: Container(
-                          height: 3,
-                          decoration: BoxDecoration(
-                            color: color,
-                            boxShadow: [
-                              BoxShadow(color: color.withValues(alpha: 0.8), blurRadius: 10),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-              ],
+          const SizedBox(height: 20),
+          Container(
+            width: 112,
+            height: 112,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 3),
+              color: color.withValues(alpha: 0.12),
+            ),
+            child: Icon(
+              _error != null
+                  ? Icons.gpp_bad_rounded
+                  : _verified
+                      ? Icons.verified_user_rounded
+                      : Icons.face_retouching_natural,
+              size: 56,
+              color: color,
             ),
           ),
-          const SizedBox(height: 20),
-          Text(
-            _status,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 14),
-          ),
           const SizedBox(height: 18),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(null),
-            child: const Text('Cancelar', style: TextStyle(color: Colors.white60)),
-          ),
+          if (_error != null) ...[
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(null),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70),
+                    child: const Text('Cancelar'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _runStrictBiometricFlow,
+                    child: const Text('Reintentar'),
+                  ),
+                ),
+              ],
+            ),
+          ] else
+            Text(
+              _status,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600),
+            ),
         ],
       ),
     );

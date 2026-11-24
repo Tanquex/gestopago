@@ -126,6 +126,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(response);
     }
 
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ErrorResponseDto> handleTooManyRequests(TooManyRequestsException ex) {
+        log.warn("Límite de peticiones alcanzado: {}", ex.getMessage());
+        ErrorResponseDto response = ErrorResponseDto.builder()
+                .codigo(HttpStatus.TOO_MANY_REQUESTS.value())
+                .mensaje(ex.getMessage())
+                .timestamp(LocalDateTime.now())
+                .build();
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(response);
+    }
+
     @ExceptionHandler(ValidacionNegocioException.class)
     public ResponseEntity<ErrorResponseDto> handleValidacionNegocio(ValidacionNegocioException ex) {
         log.warn("Violación de regla de negocio: {}", ex.getMessage());

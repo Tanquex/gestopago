@@ -6,9 +6,15 @@ import com.proyecto.servicios.entity.cliente.Cuenta;
 import com.proyecto.servicios.entity.cliente.Usuario;
 import com.proyecto.servicios.exception.CredencialesInvalidasException;
 import com.proyecto.servicios.exception.SessionAlreadyActiveException;
+import com.proyecto.servicios.exception.TooManyRequestsException;
+import com.proyecto.servicios.model.cliente.ClienteResponseDto;
+import com.proyecto.servicios.model.cliente.CuentaResponseDto;
 import com.proyecto.servicios.model.cliente.FaceIdRequest;
 import com.proyecto.servicios.model.cliente.LoginRequest;
 import com.proyecto.servicios.model.cliente.LoginResponse;
+import com.proyecto.servicios.model.cliente.RecoverAccessRequest;
+import com.proyecto.servicios.model.cliente.RegisterResponse;
+import com.proyecto.servicios.model.cliente.RegistroClienteRequest;
 import com.proyecto.servicios.model.cliente.Verify2faRequest;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
 import com.proyecto.servicios.repositorys.cliente.SecurityNonceRepository;
@@ -48,6 +54,8 @@ class AuthServiceTest {
     @Mock
     private SecurityNonceRepository nonceRepository;
     @Mock
+    private ClienteService clienteService;
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     private KeycloakJwtDecoder jwtDecoder;
@@ -63,7 +71,7 @@ class AuthServiceTest {
         jwtValidator = new JwtValidator(jwtProperties, usuarioRepository);
         aesUtil = new AesEncryptionUtil();
         authService = new AuthService(
-                usuarioRepository, cuentaRepository, nonceRepository,
+                usuarioRepository, cuentaRepository, nonceRepository, clienteService,
                 passwordEncoder, jwtDecoder, jwtValidator, jwtProperties,
                 aesUtil, new ObjectMapper());
         ReflectionTestUtils.setField(authService, "aesSecretKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
@@ -146,23 +154,94 @@ class AuthServiceTest {
         assertEquals("REPLAY_DETECTED", ex.getErrorCode());
     }
 
+    private String buildVec128(double evenVal, double oddVal) {
+        StringBuilder sb = new StringBuilder("VEC128:");
+        for (int i = 0; i < 128; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(String.format(java.util.Locale.ROOT, "%.4f", i % 2 == 0 ? evenVal : oddVal));
+        }
+        return sb.toString();
+    }
+
     @Test
-    @DisplayName("Registro y login biométrico con Face ID funciona correctamente")
+    @DisplayName("Registro y login biométrico real Face ID 128-D acepta mismo rostro y rechaza rostro ajeno")
     void testFaceIdRegisterYLogin() {
         Usuario usuario = Usuario.builder().id(1L).correo("juan@test.com").activo(true).build();
         when(usuarioRepository.findByCorreo("juan@test.com")).thenReturn(Optional.of(usuario));
-        when(passwordEncoder.encode("FACE-TEMPLATE-XYZ")).thenReturn("$encodedFace");
-        when(passwordEncoder.matches("FACE-TEMPLATE-XYZ", "$encodedFace")).thenReturn(true);
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        String enrolledFace = buildVec128(0.14, -0.09);
+        String sameFaceSlightlyMoved = buildVec128(0.141, -0.088);
+        String intruderFace = buildVec128(-0.22, 0.19);
+
         LoginResponse reg = authService.registrarFaceId("juan@test.com",
-                FaceIdRequest.builder().faceIdTemplate("FACE-TEMPLATE-XYZ").build());
+                FaceIdRequest.builder().faceIdTemplate(enrolledFace).build());
         assertTrue(Boolean.TRUE.equals(reg.getFaceIdEnabled()));
+        assertTrue(usuario.getFaceIdTemplate().startsWith("ENC_VEC128:"));
+
+        assertThrows(CredencialesInvalidasException.class, () -> authService.loginConFaceId(
+                FaceIdRequest.builder().correo("juan@test.com").faceIdTemplate(intruderFace).deviceInfo("Intruso").build()));
+        assertNull(usuario.getActiveSessionId());
 
         LoginResponse login = authService.loginConFaceId(
-                FaceIdRequest.builder().correo("juan@test.com").faceIdTemplate("FACE-TEMPLATE-XYZ").deviceInfo("Web Face ID").build());
+                FaceIdRequest.builder().correo("juan@test.com").faceIdTemplate(sameFaceSlightlyMoved).deviceInfo("Web Face ID").build());
         assertNotNull(login.getToken());
         assertEquals("Web Face ID", usuario.getActiveDeviceInfo());
+    }
+
+    @Test
+    @DisplayName("Registro público crea usuario con secreto TOTP único y cuenta de 16 dígitos")
+    void testRegistroPublico() {
+        RegistroClienteRequest req = RegistroClienteRequest.builder().correo("nuevo@test.com").build();
+        ClienteResponseDto dto = ClienteResponseDto.builder()
+                .id(20L).correo("nuevo@test.com").nombreCompleto("Ana López")
+                .cuentas(List.of(CuentaResponseDto.builder().numeroCuenta("4152999988887777").saldo(new BigDecimal("1000.00")).build()))
+                .build();
+        Usuario u = Usuario.builder().id(9L).correo("nuevo@test.com").totpSecret("MFRGGZDFMZTWQ2LK").activo(true).build();
+
+        when(clienteService.registrarCliente(req)).thenReturn(dto);
+        when(usuarioRepository.findByCorreo("nuevo@test.com")).thenReturn(Optional.of(u));
+
+        RegisterResponse resp = authService.registrarNuevoUsuario(req);
+        assertEquals("4152999988887777", resp.getNumCuenta());
+        assertEquals("MFRGGZDFMZTWQ2LK", resp.getTotpSecret());
+        assertTrue(resp.getOtpauthUri().contains("nuevo@test.com"));
+    }
+
+    @Test
+    @DisplayName("Recuperación de acceso valida CURP + RFC, actualiza contraseña y rota secreto 2FA")
+    void testRecuperacionAcceso() {
+        Cliente cliente = Cliente.builder().id(5L).nombre("Ana").apellidoPaterno("López")
+                .curp("LOPA900101HDFRNN01").rfc("LOPA900101AA1").activo(true).build();
+        Usuario usuario = Usuario.builder().id(9L).correo("ana@test.com").cliente(cliente)
+                .totpSecret("OLDSECRET1234567").activo(true).activeSessionId("OLD-SID").build();
+
+        when(usuarioRepository.findByCorreo("ana@test.com")).thenReturn(Optional.of(usuario));
+        when(passwordEncoder.encode("NuevaPass123*")).thenReturn("$newHash");
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThrows(CredencialesInvalidasException.class, () -> authService.recuperarAcceso(
+                RecoverAccessRequest.builder().correo("ana@test.com").curp("OTRA900101HDFRNN01").rfc("LOPA900101AA1")
+                        .newPassword("NuevaPass123*").build()));
+
+        RegisterResponse res = authService.recuperarAcceso(
+                RecoverAccessRequest.builder().correo("ana@test.com").curp("LOPA900101HDFRNN01").rfc("LOPA900101AA1")
+                        .newPassword("NuevaPass123*").build());
+
+        assertNotEquals("OLDSECRET1234567", res.getTotpSecret());
+        assertNull(usuario.getActiveSessionId());
+        assertEquals("$newHash", usuario.getPassword());
+    }
+
+    @Test
+    @DisplayName("Rate limiting bloquea exceso de intentos de autenticación en ventana de 60 segundos")
+    void testRateLimitingLogin() {
+        when(usuarioRepository.findByCorreo("flood@test.com")).thenReturn(Optional.empty());
+        LoginRequest req = LoginRequest.builder().correo("flood@test.com").password("Wrong123*").build();
+        for (int i = 0; i < 12; i++) {
+            assertThrows(CredencialesInvalidasException.class, () -> authService.login(req));
+        }
+        assertThrows(TooManyRequestsException.class, () -> authService.login(req));
     }
 
     @Test

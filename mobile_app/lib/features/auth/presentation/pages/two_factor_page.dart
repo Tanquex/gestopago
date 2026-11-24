@@ -104,7 +104,7 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
                       ),
-                      if (widget.challenge.demoCurrentOtpHint != null) ...[
+                      if (widget.challenge.totpSecret != null) ...[
                         const SizedBox(height: 16),
                         Container(
                           padding: const EdgeInsets.all(12),
@@ -114,18 +114,15 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
                           ),
                           child: Column(
                             children: [
-                              Text(
-                                'Código TOTP activo (Demo): ${widget.challenge.demoCurrentOtpHint}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0369A1),
-                                ),
+                              const Text(
+                                'Configuración Google Authenticator (Base32):',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
                               ),
-                              if (widget.challenge.totpSecret != null)
-                                Text(
-                                  'Llave Base32: ${widget.challenge.totpSecret}',
-                                  style: const TextStyle(fontSize: 11, color: Color(0xFF0C4A6E)),
-                                ),
+                              const SizedBox(height: 4),
+                              SelectableText(
+                                widget.challenge.totpSecret!,
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0C4A6E), letterSpacing: 1.5),
+                              ),
                             ],
                           ),
                         ),

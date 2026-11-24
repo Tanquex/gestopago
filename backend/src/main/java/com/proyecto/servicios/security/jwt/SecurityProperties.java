@@ -74,9 +74,12 @@ public class SecurityProperties {
                 )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/clientes").permitAll();
                     auth.requestMatchers(
                             "/",
                             "/auth/login",
+                            "/auth/register",
+                            "/auth/recover-access",
                             "/auth/verify-2fa",
                             "/auth/face-id/login",
                             "/auth/.well-known/jwks.json",
@@ -156,7 +159,12 @@ public class SecurityProperties {
                 return true;
             }
             String path = request.getServletPath();
+            if ("POST".equalsIgnoreCase(request.getMethod()) && "/clientes".equals(path)) {
+                return true;
+            }
             return "/auth/login".equals(path)
+                    || "/auth/register".equals(path)
+                    || "/auth/recover-access".equals(path)
                     || "/auth/verify-2fa".equals(path)
                     || "/auth/face-id/login".equals(path)
                     || "/auth/.well-known/jwks.json".equals(path)

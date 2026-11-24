@@ -28,7 +28,7 @@ class CheckoutSheet extends StatefulWidget {
 
 class _CheckoutSheetState extends State<CheckoutSheet> {
   final _refCtrl = TextEditingController();
-  final _pinCtrl = TextEditingController(text: 'Password123*');
+  final _pinCtrl = TextEditingController();
   final _currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
 
   @override

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   KeyRound,
@@ -12,6 +12,7 @@ import { apiClient, sessionStorageUtil } from '../core/api/apiClient';
 import { encryptWithAntiReplay, sanitizeInput } from '../core/security/inCodeCrypto';
 import { PreAuthChallenge, UserSession } from '../core/types';
 import { FaceIdScannerModal } from '../components/FaceIdScannerModal';
+import { QrCodeBox } from '../components/QrCodeBox';
 
 interface ConflictState {
   correo: string;
@@ -27,8 +28,8 @@ export const LoginPage: React.FC = () => {
   const location = useLocation();
   const routeNotice = (location.state as { notice?: string } | null)?.notice;
 
-  const [correo, setCorreo] = useState('demo@gestopago.com');
-  const [password, setPassword] = useState('Password123*');
+  const [correo, setCorreo] = useState('');
+  const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(routeNotice || null);
@@ -90,15 +91,13 @@ export const LoginPage: React.FC = () => {
     setLoading(true);
     try {
       const encryptedPayload = useFaceId
-        ? undefined
+        ? encryptWithAntiReplay({ useFaceId: true, faceIdProof })
         : encryptWithAntiReplay({ codigoOtp: sanitizeInput(otp) });
 
       const res = await apiClient.post('/auth/verify-2fa', {
         preAuthToken: challenge.preAuthToken,
-        codigoOtp: sanitizeInput(otp),
         useFaceId,
-        faceIdProof,
-        deviceInfo: useFaceId ? 'Web Portal (Face ID)' : 'Web Portal React',
+        deviceInfo: useFaceId ? 'Web Portal (Face ID 128-D)' : 'Web Portal React',
         encryptedPayload,
       });
 
@@ -280,27 +279,45 @@ export const LoginPage: React.FC = () => {
               type="button"
               disabled={loading}
               onClick={() => {
+                if (!correo.trim() || !correo.includes('@')) {
+                  setError('Ingresa tu correo electrónico antes de validar con Face ID.');
+                  return;
+                }
+                setError(null);
                 setFaceMode('login');
                 setFaceModalOpen(true);
               }}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
               <ScanFace className="h-4 w-4 text-sky-600" />
-              Ingresar con Face ID
+              Ingresar con Face ID (Cámara 128-D)
             </button>
+
+            <div className="flex items-center justify-between pt-2 text-xs">
+              <Link to="/register" className="font-bold text-sky-700 hover:underline">
+                Crear cuenta nueva
+              </Link>
+              <Link to="/recover" className="font-semibold text-slate-500 hover:text-slate-800 hover:underline">
+                Recuperar acceso / 2FA
+              </Link>
+            </div>
           </form>
         ) : (
           <div className="mt-6 space-y-4">
             <div className="rounded-xl bg-sky-50 p-3 text-center text-xs text-sky-900">
-              <p className="font-bold">Verificación Multifactor (2FA en Servidor)</p>
-              {challenge.demoCurrentOtpHint && (
-                <p className="mt-1">
-                  Código TOTP actual (Demo):{' '}
-                  <span className="font-mono text-sm font-extrabold">{challenge.demoCurrentOtpHint}</span>
-                </p>
+              <p className="font-bold">Verificación Multifactor (2FA TOTP en Servidor)</p>
+              <p className="mt-1 text-[11px] text-sky-800">
+                Escanea el código QR con Google Authenticator o Authy si aún no lo vinculas:
+              </p>
+              {challenge.otpauthUri && (
+                <div className="my-3 flex justify-center">
+                  <QrCodeBox value={challenge.otpauthUri} size={148} />
+                </div>
               )}
               {challenge.totpSecret && (
-                <p className="mt-0.5 text-[11px] text-sky-700">Secreto Base32: {challenge.totpSecret}</p>
+                <p className="text-[11px] text-sky-700">
+                  Clave de configuración: <span className="font-mono font-bold select-all">{challenge.totpSecret}</span>
+                </p>
               )}
             </div>
 

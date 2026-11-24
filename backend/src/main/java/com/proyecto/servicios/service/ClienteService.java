@@ -18,6 +18,7 @@ import com.proyecto.servicios.repositorys.cliente.DomicilioRepository;
 import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
 import com.proyecto.servicios.specification.ClienteSpecification;
 import com.proyecto.servicios.util.GeneradorCuentaUtil;
+import com.proyecto.servicios.util.TotpUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -126,11 +127,13 @@ public class ClienteService {
         cuenta = cuentaRepository.save(cuenta);
         cliente.getCuentas().add(cuenta);
 
-        // 5. Crear Usuario de acceso asociado con contraseña BCrypt
+        // 5. Crear Usuario de acceso asociado con contraseña BCrypt y secreto TOTP único
         Usuario usuario = Usuario.builder()
                 .cliente(cliente)
                 .correo(request.getCorreo().trim().toLowerCase())
                 .password(passwordEncoder.encode(request.getPassword()))
+                .totpSecret(TotpUtil.generateSecret())
+                .totpEnabled(true)
                 .activo(true)
                 .build();
 

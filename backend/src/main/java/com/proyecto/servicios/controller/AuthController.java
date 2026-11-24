@@ -4,6 +4,9 @@ import com.proyecto.servicios.model.GenericResponse;
 import com.proyecto.servicios.model.cliente.FaceIdRequest;
 import com.proyecto.servicios.model.cliente.LoginRequest;
 import com.proyecto.servicios.model.cliente.LoginResponse;
+import com.proyecto.servicios.model.cliente.RecoverAccessRequest;
+import com.proyecto.servicios.model.cliente.RegisterResponse;
+import com.proyecto.servicios.model.cliente.RegistroClienteRequest;
 import com.proyecto.servicios.model.cliente.SessionStatusResponse;
 import com.proyecto.servicios.model.cliente.Verify2faRequest;
 import com.proyecto.servicios.security.jwt.KeycloakJwtDecoder;
@@ -13,6 +16,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -47,6 +51,23 @@ public class AuthController {
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         log.info("Recibida petición POST /auth/login");
         return ResponseEntity.ok(authService.login(request));
+    }
+
+    @PostMapping(value = "/register", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Registro público de nuevo cliente y cuenta bancaria",
+            description = "Realiza el onboarding completo validando mayoría de edad, CURP/RFC únicos, crea cuenta bancaria y emite secreto TOTP único para 2FA.")
+    @ApiResponse(responseCode = "201", description = "Usuario y cuenta creados exitosamente")
+    public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegistroClienteRequest request) {
+        log.info("Recibida petición POST /auth/register para correo {}", request.getCorreo());
+        return ResponseEntity.status(HttpStatus.CREATED).body(authService.registrarNuevoUsuario(request));
+    }
+
+    @PostMapping(value = "/recover-access", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Recuperación de contraseña y rotación de 2FA",
+            description = "Verifica identidad por correo, CURP y RFC, actualiza la contraseña y genera un nuevo secreto TOTP único.")
+    public ResponseEntity<RegisterResponse> recoverAccess(@RequestBody RecoverAccessRequest request) {
+        log.info("Recibida petición POST /auth/recover-access");
+        return ResponseEntity.ok(authService.recuperarAcceso(request));
     }
 
     @PostMapping(value = "/verify-2fa", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
