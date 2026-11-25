@@ -138,6 +138,27 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<Map<String, dynamic>> checkAvailability({
+    String? correo,
+    String? curp,
+    String? rfc,
+  }) async {
+    try {
+      final response = await _client.dio.get(
+        '/auth/check-availability',
+        queryParameters: {
+          if (correo != null && correo.isNotEmpty) 'correo': correo.trim().toLowerCase(),
+          if (curp != null && curp.isNotEmpty) 'curp': curp.trim().toUpperCase(),
+          if (rfc != null && rfc.isNotEmpty) 'rfc': rfc.trim().toUpperCase(),
+        },
+      );
+      return Map<String, dynamic>.from(response.data as Map);
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
   Future<RegistrationResult> recoverAccess({
     required String correo,
     required String curp,

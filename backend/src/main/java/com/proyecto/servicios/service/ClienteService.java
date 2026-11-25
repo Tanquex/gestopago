@@ -19,6 +19,7 @@ import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
 import com.proyecto.servicios.specification.ClienteSpecification;
 import com.proyecto.servicios.util.GeneradorCuentaUtil;
 import com.proyecto.servicios.util.TotpUtil;
+import com.proyecto.servicios.util.XssSanitizer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -64,48 +65,70 @@ public class ClienteService {
     public ClienteResponseDto registrarCliente(RegistroClienteRequest request) {
         log.info("Iniciando proceso de Onboarding para cliente con CURP: {}", request.getCurp());
 
-        // 1. Validar mayoría de edad (18 años o más)
+        // 0. Validación estricta anti-XSS en todos los campos de texto
+        String nombreLimpio = XssSanitizer.validarSinXss(request.getNombre(), "nombre");
+        String segundoNombreLimpio = request.getSegundoNombre() != null && !request.getSegundoNombre().isBlank()
+                ? XssSanitizer.validarSinXss(request.getSegundoNombre(), "segundoNombre") : null;
+        String paternoLimpio = XssSanitizer.validarSinXss(request.getApellidoPaterno(), "apellidoPaterno");
+        String maternoLimpio = XssSanitizer.validarSinXss(request.getApellidoMaterno(), "apellidoMaterno");
+        String correoLimpio = XssSanitizer.validarSinXss(request.getCorreo(), "correo").toLowerCase();
+        String ocupacionLimpia = XssSanitizer.validarSinXss(request.getOcupacion(), "ocupacion");
+        String empresaLimpia = XssSanitizer.validarSinXss(request.getEmpresa(), "empresa");
+
+        // 1. Validar mayoría de edad (18 a 100 años)
         int edad = Period.between(request.getFechaNacimiento(), LocalDate.now()).getYears();
         if (edad < 18) {
             log.warn("Rechazo de registro: Cliente menor de edad ({} años). CURP={}", edad, request.getCurp());
             throw new ValidacionNegocioException("El cliente debe ser mayor de edad (18 años o más). Edad calculada: " + edad + " años.");
         }
+        if (edad > 100) {
+            log.warn("Rechazo de registro: Edad fuera de rango ({} años). CURP={}", edad, request.getCurp());
+            throw new ValidacionNegocioException("Verifica la fecha de nacimiento (edad máxima permitida: 100 años).");
+        }
 
         // 2. Validar reglas de unicidad
-        if (clienteRepository.existsByCurp(request.getCurp())) {
+        if (clienteRepository.existsByCurp(request.getCurp().trim().toUpperCase())) {
             log.warn("Rechazo de registro: CURP ya registrada: {}", request.getCurp());
             throw new ClienteYaExisteException("Ya existe un cliente registrado con la CURP: " + request.getCurp());
         }
-        if (clienteRepository.existsByRfc(request.getRfc())) {
+        if (clienteRepository.existsByRfc(request.getRfc().trim().toUpperCase())) {
             log.warn("Rechazo de registro: RFC ya registrado: {}", request.getRfc());
             throw new ClienteYaExisteException("Ya existe un cliente registrado con el RFC: " + request.getRfc());
         }
-        if (clienteRepository.existsByCorreo(request.getCorreo())) {
-            log.warn("Rechazo de registro: Correo ya registrado: {}", request.getCorreo());
-            throw new ClienteYaExisteException("Ya existe un cliente registrado con el correo: " + request.getCorreo());
+        if (clienteRepository.existsByCorreo(correoLimpio) || usuarioRepository.existsByCorreo(correoLimpio)) {
+            log.warn("Rechazo de registro: Correo ya registrado: {}", correoLimpio);
+            throw new ClienteYaExisteException("Ya existe un cliente registrado con el correo: " + correoLimpio);
         }
 
-        // 3. Crear Domicilio y Cliente
+        // 3. Crear Domicilio y Cliente (sanitizando domicilio contra XSS)
         Domicilio domicilio = request.getDomicilio().toEntity();
+        domicilio.setCalle(XssSanitizer.validarSinXss(domicilio.getCalle(), "calle"));
+        domicilio.setNumeroExterior(XssSanitizer.validarSinXss(domicilio.getNumeroExterior(), "numeroExterior"));
+        if (domicilio.getNumeroInterior() != null) {
+            domicilio.setNumeroInterior(XssSanitizer.validarSinXss(domicilio.getNumeroInterior(), "numeroInterior"));
+        }
+        domicilio.setColonia(XssSanitizer.validarSinXss(domicilio.getColonia(), "colonia"));
+        domicilio.setMunicipio(XssSanitizer.validarSinXss(domicilio.getMunicipio(), "municipio"));
+        domicilio.setEstado(XssSanitizer.validarSinXss(domicilio.getEstado(), "estado"));
         domicilio = domicilioRepository.save(domicilio);
 
         Cliente cliente = Cliente.builder()
                 .domicilio(domicilio)
-                .nombre(request.getNombre().trim())
-                .segundoNombre(request.getSegundoNombre() != null ? request.getSegundoNombre().trim() : null)
-                .apellidoPaterno(request.getApellidoPaterno().trim())
-                .apellidoMaterno(request.getApellidoMaterno().trim())
+                .nombre(nombreLimpio)
+                .segundoNombre(segundoNombreLimpio)
+                .apellidoPaterno(paternoLimpio)
+                .apellidoMaterno(maternoLimpio)
                 .fechaNacimiento(request.getFechaNacimiento())
                 .curp(request.getCurp().trim().toUpperCase())
                 .rfc(request.getRfc().trim().toUpperCase())
                 .sexo(request.getSexo().trim().toUpperCase())
-                .nacionalidad(request.getNacionalidad() != null ? request.getNacionalidad().trim() : "Mexicana")
+                .nacionalidad(request.getNacionalidad() != null ? XssSanitizer.validarSinXss(request.getNacionalidad(), "nacionalidad") : "Mexicana")
                 .estadoCivil(request.getEstadoCivil().trim().toUpperCase())
-                .correo(request.getCorreo().trim().toLowerCase())
+                .correo(correoLimpio)
                 .telefonoMovil(request.getTelefonoMovil().trim())
                 .telefonoAlternativo(request.getTelefonoAlternativo() != null ? request.getTelefonoAlternativo().trim() : null)
-                .ocupacion(request.getOcupacion().trim())
-                .empresa(request.getEmpresa().trim())
+                .ocupacion(ocupacionLimpia)
+                .empresa(empresaLimpia)
                 .ingresoMensual(request.getIngresoMensual())
                 .activo(true)
                 .build();

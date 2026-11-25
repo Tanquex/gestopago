@@ -1,16 +1,44 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  Loader2,
+  ShieldCheck,
+} from 'lucide-react';
 import { apiClient } from '../core/api/apiClient';
 import { sanitizeInput } from '../core/security/inCodeCrypto';
+import {
+  evaluatePasswordStrength,
+  FieldValidationResult,
+  validateAddressText,
+  validateBirthDate,
+  validateCurp,
+  validateEmail,
+  validateMoney,
+  validatePersonName,
+  validatePhone,
+  validatePostalCode,
+  validateRfc,
+} from '../core/security/registrationValidators';
 import { RegisterResponse } from '../core/types';
 import { AuthLayout } from '../components/AuthLayout';
 import { QrCodeBox } from '../components/QrCodeBox';
+
+type AvailabilityState = 'idle' | 'checking' | 'available' | 'taken';
 
 export const RegisterPage: React.FC = () => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [showPass, setShowPass] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+
   const [form, setForm] = useState({
     nombre: '',
     segundoNombre: '',
@@ -36,13 +64,157 @@ export const RegisterPage: React.FC = () => {
     password: '',
     confirmPassword: '',
   });
+
+  const [emailAvail, setEmailAvail] = useState<AvailabilityState>('idle');
+  const [curpAvail, setCurpAvail] = useState<AvailabilityState>('idle');
+  const [rfcAvail, setRfcAvail] = useState<AvailabilityState>('idle');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RegisterResponse | null>(null);
 
   const update = (key: keyof typeof form, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+    setTouched((prev) => ({ ...prev, [key]: true }));
   };
+
+  const markTouched = (key: keyof typeof form) => {
+    setTouched((prev) => ({ ...prev, [key]: true }));
+  };
+
+  // Validaciones en tiempo real por campo
+  const nombreVal = validatePersonName(form.nombre, 'Nombre', true);
+  const segundoNombreVal = validatePersonName(form.segundoNombre, 'Segundo nombre', false);
+  const paternoVal = validatePersonName(form.apellidoPaterno, 'Apellido paterno', true);
+  const maternoVal = validatePersonName(form.apellidoMaterno, 'Apellido materno', true);
+  const birthVal = validateBirthDate(form.fechaNacimiento);
+  const emailVal = validateEmail(form.correo);
+  const phoneVal = validatePhone(form.telefonoMovil);
+  const curpVal = validateCurp(form.curp, form.fechaNacimiento);
+  const rfcVal = validateRfc(form.rfc);
+
+  const calleVal = validateAddressText(form.calle, 'Calle', 2, 150);
+  const numExtVal = validateAddressText(form.numeroExterior, 'Número exterior', 1, 20);
+  const coloniaVal = validateAddressText(form.colonia, 'Colonia', 2, 100);
+  const municipioVal = validateAddressText(form.municipio, 'Municipio / Alcaldía', 2, 100);
+  const estadoVal = validateAddressText(form.estado, 'Estado', 2, 100);
+  const cpVal = validatePostalCode(form.codigoPostal);
+  const ocupacionVal = validateAddressText(form.ocupacion, 'Ocupación', 2, 100);
+  const empresaVal = validateAddressText(form.empresa, 'Empresa', 2, 100);
+  const ingresoVal = validateMoney(form.ingresoMensual, 'Ingreso mensual', 1, 10_000_000);
+  const saldoVal = validateMoney(form.saldoInicial, 'Saldo inicial', 0, 1_000_000);
+
+  const passStrength = evaluatePasswordStrength(form.password);
+  const confirmMatch =
+    form.confirmPassword.length > 0 && form.password === form.confirmPassword;
+
+  // Verificación en vivo en servidor: Correo electrónico
+  useEffect(() => {
+    if (!emailVal.valid) {
+      setEmailAvail('idle');
+      return;
+    }
+    setEmailAvail('checking');
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiClient.get('/auth/check-availability', {
+          params: { correo: form.correo.trim().toLowerCase() },
+        });
+        if (!cancelled) {
+          setEmailAvail(res.data.correoDisponible ? 'available' : 'taken');
+        }
+      } catch {
+        if (!cancelled) setEmailAvail('idle');
+      }
+    }, 380);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.correo, emailVal.valid]);
+
+  // Verificación en vivo en servidor: CURP
+  useEffect(() => {
+    if (!curpVal.valid) {
+      setCurpAvail('idle');
+      return;
+    }
+    setCurpAvail('checking');
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiClient.get('/auth/check-availability', {
+          params: { curp: form.curp.trim().toUpperCase() },
+        });
+        if (!cancelled) {
+          setCurpAvail(res.data.curpDisponible ? 'available' : 'taken');
+        }
+      } catch {
+        if (!cancelled) setCurpAvail('idle');
+      }
+    }, 380);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.curp, curpVal.valid]);
+
+  // Verificación en vivo en servidor: RFC
+  useEffect(() => {
+    if (!rfcVal.valid) {
+      setRfcAvail('idle');
+      return;
+    }
+    setRfcAvail('checking');
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiClient.get('/auth/check-availability', {
+          params: { rfc: form.rfc.trim().toUpperCase() },
+        });
+        if (!cancelled) {
+          setRfcAvail(res.data.rfcDisponible ? 'available' : 'taken');
+        }
+      } catch {
+        if (!cancelled) setRfcAvail('idle');
+      }
+    }, 380);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.rfc, rfcVal.valid]);
+
+  const step1Valid =
+    nombreVal.valid &&
+    segundoNombreVal.valid &&
+    paternoVal.valid &&
+    maternoVal.valid &&
+    birthVal.valid &&
+    emailVal.valid &&
+    phoneVal.valid &&
+    curpVal.valid &&
+    rfcVal.valid &&
+    emailAvail !== 'taken' &&
+    emailAvail !== 'checking' &&
+    curpAvail !== 'taken' &&
+    curpAvail !== 'checking' &&
+    rfcAvail !== 'taken' &&
+    rfcAvail !== 'checking';
+
+  const step2Valid =
+    calleVal.valid &&
+    numExtVal.valid &&
+    coloniaVal.valid &&
+    municipioVal.valid &&
+    estadoVal.valid &&
+    cpVal.valid &&
+    ocupacionVal.valid &&
+    empresaVal.valid &&
+    ingresoVal.valid &&
+    saldoVal.valid;
+
+  const step3Valid = passStrength.valid && confirmMatch;
 
   const copyText = async (label: string, val: string) => {
     await navigator.clipboard?.writeText(val);
@@ -50,35 +222,53 @@ export const RegisterPage: React.FC = () => {
     setTimeout(() => setCopiedKey(null), 1600);
   };
 
-  const validateStepAndNext = () => {
+  const nextStep = () => {
     setError(null);
     if (step === 1) {
-      if (!form.nombre.trim() || !form.apellidoPaterno.trim() || !form.apellidoMaterno.trim()) {
-        setError('Completa tu nombre y ambos apellidos.');
+      setTouched((prev) => ({
+        ...prev,
+        nombre: true,
+        segundoNombre: true,
+        apellidoPaterno: true,
+        apellidoMaterno: true,
+        fechaNacimiento: true,
+        correo: true,
+        telefonoMovil: true,
+        curp: true,
+        rfc: true,
+      }));
+      if (emailAvail === 'taken') {
+        setError('Este correo ya está registrado. Inicia sesión o usa otro correo para continuar.');
         return;
       }
-      if (form.curp.trim().length !== 18 || form.rfc.trim().length < 12) {
-        setError('Ingresa una CURP válida (18 caracteres) y un RFC válido (12 o 13 caracteres).');
+      if (curpAvail === 'taken' || rfcAvail === 'taken') {
+        setError('La CURP o el RFC ingresados ya están registrados en otra cuenta.');
         return;
       }
-      if (form.telefonoMovil.trim().length !== 10) {
-        setError('El teléfono móvil debe tener exactamente 10 dígitos.');
+      if (!step1Valid) {
+        setError('Corrige los campos marcados en rojo antes de continuar.');
         return;
       }
       setStep(2);
       return;
     }
+
     if (step === 2) {
-      if (
-        !form.calle.trim() ||
-        !form.numeroExterior.trim() ||
-        !form.colonia.trim() ||
-        !form.municipio.trim() ||
-        form.codigoPostal.trim().length !== 5 ||
-        !form.ocupacion.trim() ||
-        !form.empresa.trim()
-      ) {
-        setError('Completa tu domicilio (código postal de 5 dígitos), ocupación y empresa.');
+      setTouched((prev) => ({
+        ...prev,
+        calle: true,
+        numeroExterior: true,
+        colonia: true,
+        municipio: true,
+        estado: true,
+        codigoPostal: true,
+        ocupacion: true,
+        empresa: true,
+        ingresoMensual: true,
+        saldoInicial: true,
+      }));
+      if (!step2Valid) {
+        setError('Completa correctamente todos los datos de domicilio y perfil financiero.');
         return;
       }
       setStep(3);
@@ -88,8 +278,8 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (form.password !== form.confirmPassword) {
-      setError('Las contraseñas no coinciden.');
+    if (!step1Valid || !step2Valid || !step3Valid) {
+      setError('Verifica la seguridad de tu contraseña y que todos los pasos estén completos.');
       return;
     }
 
@@ -204,20 +394,78 @@ export const RegisterPage: React.FC = () => {
     );
   }
 
-  const inputClass =
-    'h-10 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-sm text-slate-900 transition focus:border-slate-900 focus:bg-white focus:outline-none';
+  const fieldBorder = (
+    key: keyof typeof form,
+    validation: FieldValidationResult,
+    avail: AvailabilityState = 'idle',
+  ) => {
+    const show = Boolean(touched[key]) || form[key].length > 0;
+    if (!show) return 'border-slate-200 focus:border-slate-900';
+    if (!validation.valid || avail === 'taken') return 'border-red-400 bg-red-50/30 focus:border-red-500';
+    if (avail === 'available' || validation.valid) return 'border-emerald-400 focus:border-emerald-600';
+    return 'border-slate-200 focus:border-slate-900';
+  };
+
+  const renderFieldMsg = (
+    key: keyof typeof form,
+    validation: FieldValidationResult,
+    avail: AvailabilityState = 'idle',
+    takenMsg?: string,
+  ) => {
+    const show = Boolean(touched[key]) || form[key].length > 0;
+    if (!show) return null;
+    if (!validation.valid && validation.error) {
+      return (
+        <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-red-600">
+          <AlertCircle className="h-3 w-3 shrink-0" />
+          <span>{validation.error}</span>
+        </p>
+      );
+    }
+    if (avail === 'checking') {
+      return (
+        <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          <span>Verificando disponibilidad en servidor...</span>
+        </p>
+      );
+    }
+    if (avail === 'taken') {
+      return (
+        <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-red-600">
+          <AlertCircle className="h-3 w-3 shrink-0" />
+          <span>{takenMsg || 'Este dato ya está registrado.'}</span>
+        </p>
+      );
+    }
+    if (avail === 'available') {
+      return (
+        <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+          <CheckCircle2 className="h-3 w-3 shrink-0" />
+          <span>Disponible</span>
+        </p>
+      );
+    }
+    if (validation.hint) {
+      return <p className="mt-1 text-[11px] text-emerald-700">{validation.hint}</p>;
+    }
+    return null;
+  };
+
+  const baseInput =
+    'h-10 w-full rounded-xl border bg-slate-50/50 px-3 text-sm text-slate-900 transition focus:bg-white focus:outline-none';
 
   return (
     <AuthLayout
       title="Crear cuenta nueva"
-      subtitle="Completa tus datos en 3 pasos rápidos para aperturar tu cuenta bancaria digital."
+      subtitle="Validación en tiempo real y verificación automática de identidad."
       maxWidthClass="max-w-xl"
     >
       <div className="mb-5 flex items-center justify-between gap-2">
         {[
-          { n: 1, label: 'Identidad' },
+          { n: 1, label: 'Identidad y correo' },
           { n: 2, label: 'Domicilio y perfil' },
-          { n: 3, label: 'Acceso' },
+          { n: 3, label: 'Contraseña' },
         ].map((item) => (
           <div key={item.n} className="flex flex-1 items-center gap-2">
             <div
@@ -250,49 +498,164 @@ export const RegisterPage: React.FC = () => {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {step === 1 && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Nombre *</label>
-              <input required value={form.nombre} onChange={(e) => update('nombre', e.target.value)} className={inputClass} />
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">Nombre * (2–52)</label>
+                <span className="text-[10px] font-mono text-slate-400">{form.nombre.trim().length}/52</span>
+              </div>
+              <input
+                required
+                maxLength={52}
+                value={form.nombre}
+                onBlur={() => markTouched('nombre')}
+                onChange={(e) => update('nombre', e.target.value)}
+                className={`${baseInput} ${fieldBorder('nombre', nombreVal)}`}
+              />
+              {renderFieldMsg('nombre', nombreVal)}
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Segundo nombre</label>
-              <input value={form.segundoNombre} onChange={(e) => update('segundoNombre', e.target.value)} className={inputClass} />
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">Segundo nombre (opcional)</label>
+                <span className="text-[10px] font-mono text-slate-400">{form.segundoNombre.trim().length}/52</span>
+              </div>
+              <input
+                maxLength={52}
+                value={form.segundoNombre}
+                onBlur={() => markTouched('segundoNombre')}
+                onChange={(e) => update('segundoNombre', e.target.value)}
+                className={`${baseInput} ${fieldBorder('segundoNombre', segundoNombreVal)}`}
+              />
+              {renderFieldMsg('segundoNombre', segundoNombreVal)}
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Apellido paterno *</label>
-              <input required value={form.apellidoPaterno} onChange={(e) => update('apellidoPaterno', e.target.value)} className={inputClass} />
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">Apellido paterno * (2–52)</label>
+                <span className="text-[10px] font-mono text-slate-400">{form.apellidoPaterno.trim().length}/52</span>
+              </div>
+              <input
+                required
+                maxLength={52}
+                value={form.apellidoPaterno}
+                onBlur={() => markTouched('apellidoPaterno')}
+                onChange={(e) => update('apellidoPaterno', e.target.value)}
+                className={`${baseInput} ${fieldBorder('apellidoPaterno', paternoVal)}`}
+              />
+              {renderFieldMsg('apellidoPaterno', paternoVal)}
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Apellido materno *</label>
-              <input required value={form.apellidoMaterno} onChange={(e) => update('apellidoMaterno', e.target.value)} className={inputClass} />
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">Apellido materno * (2–52)</label>
+                <span className="text-[10px] font-mono text-slate-400">{form.apellidoMaterno.trim().length}/52</span>
+              </div>
+              <input
+                required
+                maxLength={52}
+                value={form.apellidoMaterno}
+                onBlur={() => markTouched('apellidoMaterno')}
+                onChange={(e) => update('apellidoMaterno', e.target.value)}
+                className={`${baseInput} ${fieldBorder('apellidoMaterno', maternoVal)}`}
+              />
+              {renderFieldMsg('apellidoMaterno', maternoVal)}
             </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Correo electrónico *</label>
+              <input
+                type="email"
+                required
+                maxLength={100}
+                value={form.correo}
+                onBlur={() => markTouched('correo')}
+                onChange={(e) => update('correo', e.target.value)}
+                placeholder="nombre@correo.com"
+                className={`${baseInput} ${fieldBorder('correo', emailVal, emailAvail)}`}
+              />
+              {renderFieldMsg(
+                'correo',
+                emailVal,
+                emailAvail,
+                'Este correo ya está registrado. Inicia sesión o usa uno distinto.',
+              )}
+            </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Fecha nacimiento (18+) *</label>
-              <input type="date" required value={form.fechaNacimiento} onChange={(e) => update('fechaNacimiento', e.target.value)} className={inputClass} />
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Fecha nacimiento (18–100 años) *</label>
+              <input
+                type="date"
+                required
+                value={form.fechaNacimiento}
+                onBlur={() => markTouched('fechaNacimiento')}
+                onChange={(e) => update('fechaNacimiento', e.target.value)}
+                className={`${baseInput} ${fieldBorder('fechaNacimiento', birthVal)}`}
+              />
+              {renderFieldMsg('fechaNacimiento', birthVal)}
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Teléfono (10 dígitos) *</label>
-              <input required maxLength={10} value={form.telefonoMovil} onChange={(e) => update('telefonoMovil', e.target.value.replace(/\D/g, ''))} className={`${inputClass} font-mono`} />
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Teléfono móvil (10 dígitos) *</label>
+              <input
+                required
+                maxLength={10}
+                inputMode="numeric"
+                value={form.telefonoMovil}
+                onBlur={() => markTouched('telefonoMovil')}
+                onChange={(e) => update('telefonoMovil', e.target.value.replace(/\D/g, ''))}
+                className={`${baseInput} font-mono ${fieldBorder('telefonoMovil', phoneVal)}`}
+              />
+              {renderFieldMsg('telefonoMovil', phoneVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">CURP (18 caracteres) *</label>
-              <input required maxLength={18} value={form.curp} onChange={(e) => update('curp', e.target.value.toUpperCase())} placeholder="PEGJ950515HDFRMN02" className={`${inputClass} font-mono uppercase`} />
+              <input
+                required
+                maxLength={18}
+                value={form.curp}
+                onBlur={() => markTouched('curp')}
+                onChange={(e) => update('curp', e.target.value.toUpperCase())}
+                placeholder="PEGJ950515HDFRMN02"
+                className={`${baseInput} font-mono uppercase ${fieldBorder('curp', curpVal, curpAvail)}`}
+              />
+              {renderFieldMsg('curp', curpVal, curpAvail, 'Esta CURP ya pertenece a un cliente registrado.')}
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">RFC (12-13 caracteres) *</label>
-              <input required maxLength={13} value={form.rfc} onChange={(e) => update('rfc', e.target.value.toUpperCase())} placeholder="PEGJ9505151A2" className={`${inputClass} font-mono uppercase`} />
+              <label className="mb-1 block text-xs font-semibold text-slate-600">RFC (12–13 caracteres) *</label>
+              <input
+                required
+                maxLength={13}
+                value={form.rfc}
+                onBlur={() => markTouched('rfc')}
+                onChange={(e) => update('rfc', e.target.value.toUpperCase())}
+                placeholder="PEGJ9505151A2"
+                className={`${baseInput} font-mono uppercase ${fieldBorder('rfc', rfcVal, rfcAvail)}`}
+              />
+              {renderFieldMsg('rfc', rfcVal, rfcAvail, 'Este RFC ya se encuentra registrado.')}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Sexo *</label>
-              <select value={form.sexo} onChange={(e) => update('sexo', e.target.value)} className={inputClass}>
+              <select
+                value={form.sexo}
+                onChange={(e) => update('sexo', e.target.value)}
+                className={`${baseInput} border-slate-200 focus:border-slate-900`}
+              >
                 <option value="MASCULINO">MASCULINO</option>
                 <option value="FEMENINO">FEMENINO</option>
               </select>
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Estado civil *</label>
-              <select value={form.estadoCivil} onChange={(e) => update('estadoCivil', e.target.value)} className={inputClass}>
+              <select
+                value={form.estadoCivil}
+                onChange={(e) => update('estadoCivil', e.target.value)}
+                className={`${baseInput} border-slate-200 focus:border-slate-900`}
+              >
                 <option value="SOLTERO">SOLTERO</option>
                 <option value="CASADO">CASADO</option>
               </select>
@@ -301,67 +664,169 @@ export const RegisterPage: React.FC = () => {
         )}
 
         {step === 2 && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Calle *</label>
-              <input required value={form.calle} onChange={(e) => update('calle', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={150}
+                value={form.calle}
+                onBlur={() => markTouched('calle')}
+                onChange={(e) => update('calle', e.target.value)}
+                className={`${baseInput} ${fieldBorder('calle', calleVal)}`}
+              />
+              {renderFieldMsg('calle', calleVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Número exterior *</label>
-              <input required value={form.numeroExterior} onChange={(e) => update('numeroExterior', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={20}
+                value={form.numeroExterior}
+                onBlur={() => markTouched('numeroExterior')}
+                onChange={(e) => update('numeroExterior', e.target.value)}
+                className={`${baseInput} ${fieldBorder('numeroExterior', numExtVal)}`}
+              />
+              {renderFieldMsg('numeroExterior', numExtVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Colonia *</label>
-              <input required value={form.colonia} onChange={(e) => update('colonia', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={100}
+                value={form.colonia}
+                onBlur={() => markTouched('colonia')}
+                onChange={(e) => update('colonia', e.target.value)}
+                className={`${baseInput} ${fieldBorder('colonia', coloniaVal)}`}
+              />
+              {renderFieldMsg('colonia', coloniaVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Municipio / Alcaldía *</label>
-              <input required value={form.municipio} onChange={(e) => update('municipio', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={100}
+                value={form.municipio}
+                onBlur={() => markTouched('municipio')}
+                onChange={(e) => update('municipio', e.target.value)}
+                className={`${baseInput} ${fieldBorder('municipio', municipioVal)}`}
+              />
+              {renderFieldMsg('municipio', municipioVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Estado *</label>
-              <input required value={form.estado} onChange={(e) => update('estado', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={100}
+                value={form.estado}
+                onBlur={() => markTouched('estado')}
+                onChange={(e) => update('estado', e.target.value)}
+                className={`${baseInput} ${fieldBorder('estado', estadoVal)}`}
+              />
+              {renderFieldMsg('estado', estadoVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Código Postal (5 dígitos) *</label>
-              <input required maxLength={5} value={form.codigoPostal} onChange={(e) => update('codigoPostal', e.target.value.replace(/\D/g, ''))} className={`${inputClass} font-mono`} />
+              <input
+                required
+                maxLength={5}
+                inputMode="numeric"
+                value={form.codigoPostal}
+                onBlur={() => markTouched('codigoPostal')}
+                onChange={(e) => update('codigoPostal', e.target.value.replace(/\D/g, ''))}
+                className={`${baseInput} font-mono ${fieldBorder('codigoPostal', cpVal)}`}
+              />
+              {renderFieldMsg('codigoPostal', cpVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Ocupación *</label>
-              <input required value={form.ocupacion} onChange={(e) => update('ocupacion', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={100}
+                value={form.ocupacion}
+                onBlur={() => markTouched('ocupacion')}
+                onChange={(e) => update('ocupacion', e.target.value)}
+                className={`${baseInput} ${fieldBorder('ocupacion', ocupacionVal)}`}
+              />
+              {renderFieldMsg('ocupacion', ocupacionVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Empresa *</label>
-              <input required value={form.empresa} onChange={(e) => update('empresa', e.target.value)} className={inputClass} />
+              <input
+                required
+                maxLength={100}
+                value={form.empresa}
+                onBlur={() => markTouched('empresa')}
+                onChange={(e) => update('empresa', e.target.value)}
+                className={`${baseInput} ${fieldBorder('empresa', empresaVal)}`}
+              />
+              {renderFieldMsg('empresa', empresaVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Ingreso mensual (MXN) *</label>
-              <input type="number" min="1" step="0.01" required value={form.ingresoMensual} onChange={(e) => update('ingresoMensual', e.target.value)} className={inputClass} />
+              <input
+                type="number"
+                min="1"
+                step="0.01"
+                required
+                value={form.ingresoMensual}
+                onBlur={() => markTouched('ingresoMensual')}
+                onChange={(e) => update('ingresoMensual', e.target.value)}
+                className={`${baseInput} ${fieldBorder('ingresoMensual', ingresoVal)}`}
+              />
+              {renderFieldMsg('ingresoMensual', ingresoVal)}
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Saldo apertura cuenta (MXN)</label>
-              <input type="number" min="0" step="0.01" value={form.saldoInicial} onChange={(e) => update('saldoInicial', e.target.value)} className={inputClass} />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.saldoInicial}
+                onBlur={() => markTouched('saldoInicial')}
+                onChange={(e) => update('saldoInicial', e.target.value)}
+                className={`${baseInput} ${fieldBorder('saldoInicial', saldoVal)}`}
+              />
+              {renderFieldMsg('saldoInicial', saldoVal)}
             </div>
           </div>
         )}
 
         {step === 3 && (
-          <div className="space-y-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Correo electrónico *</label>
-              <input type="email" required value={form.correo} onChange={(e) => update('correo', e.target.value)} className={inputClass} />
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+              Creando acceso para <span className="font-mono font-bold text-slate-900">{form.correo}</span>
             </div>
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Contraseña * (mín. 8 caracteres, mayúscula, minúscula, número y símbolo)
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600">Contraseña *</label>
+                <span className="text-[11px] font-bold text-slate-600">{passStrength.label}</span>
+              </div>
               <div className="relative">
                 <input
                   type={showPass ? 'text' : 'password'}
                   required
+                  maxLength={64}
                   value={form.password}
+                  onBlur={() => markTouched('password')}
                   onChange={(e) => update('password', e.target.value)}
-                  className={`${inputClass} pr-10`}
+                  className={`${baseInput} pr-10 ${
+                    form.password.length === 0
+                      ? 'border-slate-200 focus:border-slate-900'
+                      : passStrength.valid
+                        ? 'border-emerald-400 focus:border-emerald-600'
+                        : 'border-amber-400 focus:border-amber-600'
+                  }`}
                 />
                 <button
                   type="button"
@@ -371,16 +836,68 @@ export const RegisterPage: React.FC = () => {
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+
+              <div className="mt-2 grid grid-cols-5 gap-1">
+                {[1, 2, 3, 4, 5].map((lvl) => (
+                  <div
+                    key={lvl}
+                    className={`h-1.5 rounded-full transition ${
+                      passStrength.score >= lvl
+                        ? passStrength.score >= 5
+                          ? 'bg-emerald-500'
+                          : passStrength.score >= 3
+                            ? 'bg-amber-400'
+                            : 'bg-red-400'
+                        : 'bg-slate-200'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              <ul className="mt-2.5 grid grid-cols-2 gap-1 text-[11px]">
+                {[
+                  { ok: passStrength.rules.length, text: '8 a 64 caracteres' },
+                  { ok: passStrength.rules.upper, text: '1 letra mayúscula' },
+                  { ok: passStrength.rules.lower, text: '1 letra minúscula' },
+                  { ok: passStrength.rules.number, text: '1 número' },
+                  { ok: passStrength.rules.symbol, text: '1 símbolo (@$!%*?&._#-)' },
+                ].map((r) => (
+                  <li
+                    key={r.text}
+                    className={`flex items-center gap-1 ${
+                      r.ok ? 'font-semibold text-emerald-700' : 'text-slate-400'
+                    }`}
+                  >
+                    <Check className="h-3 w-3" />
+                    <span>{r.text}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Confirmar contraseña *</label>
               <input
                 type={showPass ? 'text' : 'password'}
                 required
+                maxLength={64}
                 value={form.confirmPassword}
+                onBlur={() => markTouched('confirmPassword')}
                 onChange={(e) => update('confirmPassword', e.target.value)}
-                className={inputClass}
+                className={`${baseInput} ${
+                  !form.confirmPassword
+                    ? 'border-slate-200 focus:border-slate-900'
+                    : confirmMatch
+                      ? 'border-emerald-400 focus:border-emerald-600'
+                      : 'border-red-400 bg-red-50/30 focus:border-red-500'
+                }`}
               />
+              {form.confirmPassword.length > 0 && !confirmMatch && (
+                <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-red-600">
+                  <AlertCircle className="h-3 w-3" />
+                  <span>Las contraseñas aún no coinciden.</span>
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -406,16 +923,16 @@ export const RegisterPage: React.FC = () => {
           {step < 3 ? (
             <button
               type="button"
-              onClick={validateStepAndNext}
-              className="flex h-11 items-center gap-1.5 rounded-xl bg-slate-900 px-6 text-sm font-bold text-white hover:bg-slate-800"
+              onClick={nextStep}
+              className="flex h-11 items-center gap-1.5 rounded-xl bg-slate-900 px-6 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-40"
             >
               Siguiente <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
             <button
               type="submit"
-              disabled={loading}
-              className="flex h-11 items-center gap-2 rounded-xl bg-slate-900 px-6 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              disabled={loading || !step3Valid}
+              className="flex h-11 items-center gap-2 rounded-xl bg-slate-900 px-6 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-40"
             >
               <ShieldCheck className="h-4 w-4" />
               {loading ? 'Creando cuenta...' : 'Finalizar Registro'}

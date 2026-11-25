@@ -79,6 +79,7 @@ public class SecurityProperties {
                             "/",
                             "/auth/login",
                             "/auth/register",
+                            "/auth/check-availability",
                             "/auth/recover-access",
                             "/auth/verify-2fa",
                             "/auth/face-id/login",
@@ -164,6 +165,7 @@ public class SecurityProperties {
             }
             return "/auth/login".equals(path)
                     || "/auth/register".equals(path)
+                    || "/auth/check-availability".equals(path)
                     || "/auth/recover-access".equals(path)
                     || "/auth/verify-2fa".equals(path)
                     || "/auth/face-id/login".equals(path)

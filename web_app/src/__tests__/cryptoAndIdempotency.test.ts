@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  containsXssPayload,
   decryptPlainJson,
   encryptWithAntiReplay,
   sanitizeInput,
@@ -9,6 +10,15 @@ import {
   descriptorDistance,
   formatAverageDescriptor128,
 } from '../core/security/faceGeometry';
+import {
+  evaluatePasswordStrength,
+  validateBirthDate,
+  validateCurp,
+  validatePersonName,
+  validatePhone,
+  validatePostalCode,
+  validateRfc,
+} from '../core/security/registrationValidators';
 
 describe('Seguridad Web en código (AES-256-CBC + Anti-Replay + Anti-XSS + Face ID 128-D)', () => {
   it('cifra payload en código con nonce único y timestamp y permite descifrado', () => {
@@ -23,7 +33,7 @@ describe('Seguridad Web en código (AES-256-CBC + Anti-Replay + Anti-XSS + Face 
   });
 
   it('sanitiza etiquetas HTML peligrosas para prevenir XSS', () => {
-    expect(sanitizeInput('  <script>alert(1)</script>Telcel  ')).toBe('scriptalert(1)/scriptTelcel');
+    expect(sanitizeInput('  <script>alert(1)</script>Telcel  ')).toBe('Telcel');
   });
 
   it('promedia descriptores neuronales 128-D y calcula distancia euclidiana y EAR', () => {
@@ -43,5 +53,28 @@ describe('Seguridad Web en código (AES-256-CBC + Anti-Replay + Anti-XSS + Face 
       { x: 2, y: -3 },
     ];
     expect(computeEyeAspectRatio(openEye as never)).toBeCloseTo(1.0, 2);
+  });
+
+  it('valida nombre (2-52 chars), edad, CURP/RFC/CP/teléfono, XSS y fortaleza de contraseña', () => {
+    expect(validatePersonName('A', 'Nombre').valid).toBe(false);
+    expect(validatePersonName('José María', 'Nombre').valid).toBe(true);
+    expect(validatePersonName('A'.repeat(52), 'Nombre').valid).toBe(true);
+    expect(validatePersonName('A'.repeat(53), 'Nombre').valid).toBe(false);
+
+    expect(containsXssPayload('<img src=x onerror=alert(1)>')).toBe(true);
+    expect(validatePersonName('<script>alert(1)</script>', 'Nombre').valid).toBe(false);
+
+    expect(validateBirthDate('2015-01-01').valid).toBe(false);
+    expect(validateBirthDate('1995-05-15').valid).toBe(true);
+    expect(validateCurp('PEGJ950515HDFRMN02', '1995-05-15').valid).toBe(true);
+    expect(validateCurp('PEGJ950515HDFRMN02', '1994-01-01').valid).toBe(false);
+    expect(validateRfc('PEGJ9505151A2').valid).toBe(true);
+    expect(validatePostalCode('06600').valid).toBe(true);
+    expect(validatePostalCode('00010').valid).toBe(false);
+    expect(validatePhone('5512345678').valid).toBe(true);
+    expect(validatePhone('1111111111').valid).toBe(false);
+
+    expect(evaluatePasswordStrength('weak').valid).toBe(false);
+    expect(evaluatePasswordStrength('Password123*').valid).toBe(true);
   });
 });

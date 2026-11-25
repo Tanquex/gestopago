@@ -16,6 +16,7 @@ import com.proyecto.servicios.model.cliente.RecoverAccessRequest;
 import com.proyecto.servicios.model.cliente.RegisterResponse;
 import com.proyecto.servicios.model.cliente.RegistroClienteRequest;
 import com.proyecto.servicios.model.cliente.Verify2faRequest;
+import com.proyecto.servicios.repositorys.cliente.ClienteRepository;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
 import com.proyecto.servicios.repositorys.cliente.SecurityNonceRepository;
 import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
@@ -50,6 +51,8 @@ class AuthServiceTest {
     @Mock
     private UsuarioRepository usuarioRepository;
     @Mock
+    private ClienteRepository clienteRepository;
+    @Mock
     private CuentaRepository cuentaRepository;
     @Mock
     private SecurityNonceRepository nonceRepository;
@@ -71,7 +74,7 @@ class AuthServiceTest {
         jwtValidator = new JwtValidator(jwtProperties, usuarioRepository);
         aesUtil = new AesEncryptionUtil();
         authService = new AuthService(
-                usuarioRepository, cuentaRepository, nonceRepository, clienteService,
+                usuarioRepository, clienteRepository, cuentaRepository, nonceRepository, clienteService,
                 passwordEncoder, jwtDecoder, jwtValidator, jwtProperties,
                 aesUtil, new ObjectMapper());
         ReflectionTestUtils.setField(authService, "aesSecretKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
@@ -242,6 +245,24 @@ class AuthServiceTest {
             assertThrows(CredencialesInvalidasException.class, () -> authService.login(req));
         }
         assertThrows(TooManyRequestsException.class, () -> authService.login(req));
+    }
+
+    @Test
+    @DisplayName("Verificar disponibilidad detecta correo, CURP y RFC duplicados en tiempo real")
+    void testVerificarDisponibilidad() {
+        when(usuarioRepository.existsByCorreo("usado@gestopago.com")).thenReturn(true);
+        when(usuarioRepository.existsByCorreo("libre@gestopago.com")).thenReturn(false);
+        when(clienteRepository.existsByCorreo("libre@gestopago.com")).thenReturn(false);
+        when(clienteRepository.existsByCurp("PEGJ950515HDFRMN02")).thenReturn(true);
+
+        var dup = authService.verificarDisponibilidad("usado@gestopago.com", "PEGJ950515HDFRMN02", null);
+        assertEquals(false, dup.get("correoDisponible"));
+        assertEquals(false, dup.get("curpDisponible"));
+        assertEquals(false, dup.get("disponible"));
+
+        var ok = authService.verificarDisponibilidad("libre@gestopago.com", null, null);
+        assertEquals(true, ok.get("correoDisponible"));
+        assertEquals(true, ok.get("disponible"));
     }
 
     @Test

@@ -49,8 +49,22 @@ export function decryptPlainJson(
 }
 
 /**
+ * Detecta patrones típicos de inyección XSS antes de sanitizar o enviar datos.
+ */
+export function containsXssPayload(value: string): boolean {
+  if (!value) return false;
+  return /<\s*\/?\s*(script|iframe|svg|img|object|embed|style|link|meta|form|input)|javascript:|vbscript:|data:text\/html|\bon[a-z]{2,}\s*=|[<>]/i.test(
+    value,
+  );
+}
+
+/**
  * Sanitiza entradas para prevenir XSS antes de procesar o mostrar texto.
  */
 export function sanitizeInput(value: string): string {
-  return value.replace(/[<>]/g, '').trim();
+  return value
+    .replace(/<\s*script[^>]*>.*?<\s*\/\s*script\s*>/gi, '')
+    .replace(/[<>]/g, '')
+    .replace(/(javascript|vbscript):/gi, '')
+    .trim();
 }

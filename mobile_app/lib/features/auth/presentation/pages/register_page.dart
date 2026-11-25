@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -36,6 +37,17 @@ class _RegisterPageState extends State<RegisterPage> {
   String _sexo = 'MASCULINO';
   String _estadoCivil = 'SOLTERO';
   bool _obscure = true;
+  bool _checkingRemote = false;
+  String? _availabilityError;
+
+  static final _xssPattern = RegExp(
+    r'<\s*/?\s*(script|iframe|svg|img|object|embed)|javascript:|vbscript:|data:text/html|\bon[a-z]{2,}\s*=|[<>]',
+    caseSensitive: false,
+  );
+  static final _nameRegex = RegExp(r'^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]+$');
+  static final _emailRegex = RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$');
+  static final _curpRegex = RegExp(r'^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$');
+  static final _rfcRegex = RegExp(r'^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$');
 
   @override
   void dispose() {
@@ -50,12 +62,67 @@ class _RegisterPageState extends State<RegisterPage> {
     super.dispose();
   }
 
-  void _nextOrSubmit() {
+  String? _validateName(String? v, String label) {
+    final val = v?.trim() ?? '';
+    if (_xssPattern.hasMatch(v ?? '')) return 'Caracteres XSS no permitidos en $label';
+    if (val.length < 2 || val.length > 52) return '$label debe tener entre 2 y 52 caracteres';
+    if (!_nameRegex.hasMatch(val)) return 'Solo letras, acentos y espacios';
+    return null;
+  }
+
+  String? _validateText(String? v, String label, int min, int max) {
+    final val = v?.trim() ?? '';
+    if (_xssPattern.hasMatch(v ?? '')) return 'Caracteres XSS no permitidos en $label';
+    if (val.length < min || val.length > max) return '$label debe tener entre $min y $max caracteres';
+    return null;
+  }
+
+  String? _validateBirthDate(String? v) {
+    final val = v?.trim() ?? '';
+    final parsed = DateTime.tryParse(val);
+    if (parsed == null) return 'Formato requerido: AAAA-MM-DD';
+    final now = DateTime.now();
+    int age = now.year - parsed.year;
+    if (now.month < parsed.month || (now.month == parsed.month && now.day < parsed.day)) {
+      age--;
+    }
+    if (age < 18 || age > 100) return 'Edad permitida: 18 a 100 años';
+    return null;
+  }
+
+  Future<void> _nextOrSubmit() async {
+    setState(() => _availabilityError = null);
     if (!_formKey.currentState!.validate()) return;
+
+    if (_step == 0) {
+      setState(() => _checkingRemote = true);
+      try {
+        final res = await context.read<AuthCubit>().checkAvailability(
+              correo: _correoCtrl.text.trim().toLowerCase(),
+              curp: _curpCtrl.text.trim().toUpperCase(),
+              rfc: _rfcCtrl.text.trim().toUpperCase(),
+            );
+        if (!mounted) return;
+        if (res['disponible'] != true) {
+          setState(() {
+            _availabilityError = res['mensaje']?.toString() ??
+                'El correo, CURP o RFC ya están registrados en el sistema.';
+          });
+          return;
+        }
+      } catch (_) {
+        // Si no hay conexión temporalmente, permite avanzar y validará al enviar
+      } finally {
+        if (mounted) setState(() => _checkingRemote = false);
+      }
+    }
+
     if (_step < 2) {
       setState(() => _step += 1);
       return;
     }
+
+    if (!mounted) return;
     context.read<AuthCubit>().register({
       'nombre': _nombreCtrl.text.trim(),
       'apellidoPaterno': _paternoCtrl.text.trim(),
@@ -178,7 +245,7 @@ class _RegisterPageState extends State<RegisterPage> {
             );
           }
 
-          final loading = state is AuthLoading;
+          final loading = state is AuthLoading || _checkingRemote;
           return Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
@@ -205,33 +272,71 @@ class _RegisterPageState extends State<RegisterPage> {
                     const SizedBox(height: 8),
                     Text(
                       _step == 0
-                          ? 'Paso 1 de 3 • Identidad personal'
+                          ? 'Paso 1 de 3 • Identidad y correo'
                           : _step == 1
                               ? 'Paso 2 de 3 • Domicilio y actividad'
-                              : 'Paso 3 de 3 • Credenciales de acceso',
+                              : 'Paso 3 de 3 • Contraseña segura',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
                     ),
+                    if (_availabilityError != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Text(
+                          _availabilityError!,
+                          style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(20),
                         child: Form(
                           key: _formKey,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (_step == 0) ...[
-                                TextFormField(controller: _nombreCtrl, decoration: const InputDecoration(labelText: 'Nombre *'), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
+                                TextFormField(controller: _nombreCtrl, maxLength: 52, decoration: const InputDecoration(labelText: 'Nombre * (2–52)', counterText: ''), validator: (v) => _validateName(v, 'Nombre')),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _paternoCtrl, decoration: const InputDecoration(labelText: 'Apellido paterno *'), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
+                                TextFormField(controller: _paternoCtrl, maxLength: 52, decoration: const InputDecoration(labelText: 'Apellido paterno * (2–52)', counterText: ''), validator: (v) => _validateName(v, 'Apellido paterno')),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _maternoCtrl, decoration: const InputDecoration(labelText: 'Apellido materno *'), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
+                                TextFormField(controller: _maternoCtrl, maxLength: 52, decoration: const InputDecoration(labelText: 'Apellido materno * (2–52)', counterText: ''), validator: (v) => _validateName(v, 'Apellido materno')),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _fechaNacCtrl, decoration: const InputDecoration(labelText: 'Fecha nacimiento (AAAA-MM-DD) *')),
+                                TextFormField(
+                                  controller: _correoCtrl,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: const InputDecoration(labelText: 'Correo electrónico *'),
+                                  validator: (v) {
+                                    final val = v?.trim() ?? '';
+                                    if (_xssPattern.hasMatch(val)) return 'Caracteres XSS no permitidos';
+                                    if (!_emailRegex.hasMatch(val)) return 'Correo inválido';
+                                    return null;
+                                  },
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _curpCtrl, maxLength: 18, decoration: const InputDecoration(labelText: 'CURP (18 caracteres) *', counterText: ''), validator: (v) => (v == null || v.trim().length != 18) ? 'CURP de 18 caracteres' : null),
+                                TextFormField(controller: _fechaNacCtrl, decoration: const InputDecoration(labelText: 'Fecha nacimiento (AAAA-MM-DD) *'), validator: _validateBirthDate),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _rfcCtrl, maxLength: 13, decoration: const InputDecoration(labelText: 'RFC (12-13 caracteres) *', counterText: ''), validator: (v) => (v == null || v.trim().length < 12) ? 'RFC válido requerido' : null),
+                                TextFormField(
+                                  controller: _curpCtrl,
+                                  maxLength: 18,
+                                  decoration: const InputDecoration(labelText: 'CURP (18 chars) *', counterText: ''),
+                                  validator: (v) => !_curpRegex.hasMatch((v ?? '').trim().toUpperCase()) ? 'CURP inválida' : null,
+                                ),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                  controller: _rfcCtrl,
+                                  maxLength: 13,
+                                  decoration: const InputDecoration(labelText: 'RFC (12-13 chars) *', counterText: ''),
+                                  validator: (v) => !_rfcRegex.hasMatch((v ?? '').trim().toUpperCase()) ? 'RFC inválido' : null,
+                                ),
                                 const SizedBox(height: 12),
                                 DropdownButtonFormField<String>(
                                   initialValue: _sexo,
@@ -247,32 +352,49 @@ class _RegisterPageState extends State<RegisterPage> {
                                   onChanged: (v) => setState(() => _estadoCivil = v ?? 'SOLTERO'),
                                 ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _telCtrl, maxLength: 10, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Teléfono móvil (10 dígitos) *', counterText: ''), validator: (v) => (v == null || v.trim().length != 10) ? '10 dígitos exactos' : null),
+                                TextFormField(
+                                  controller: _telCtrl,
+                                  maxLength: 10,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(labelText: 'Teléfono móvil (10 dígitos) *', counterText: ''),
+                                  validator: (v) => !RegExp(r'^\d{10}$').hasMatch((v ?? '').trim()) ? '10 dígitos exactos' : null,
+                                ),
                               ],
                               if (_step == 1) ...[
-                                TextFormField(controller: _calleCtrl, decoration: const InputDecoration(labelText: 'Calle *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _calleCtrl, maxLength: 150, decoration: const InputDecoration(labelText: 'Calle *', counterText: ''), validator: (v) => _validateText(v, 'Calle', 2, 150)),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _numExtCtrl, decoration: const InputDecoration(labelText: 'Número exterior *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _numExtCtrl, maxLength: 20, decoration: const InputDecoration(labelText: 'Número exterior *', counterText: ''), validator: (v) => _validateText(v, 'Número exterior', 1, 20)),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _coloniaCtrl, decoration: const InputDecoration(labelText: 'Colonia *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _coloniaCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Colonia *', counterText: ''), validator: (v) => _validateText(v, 'Colonia', 2, 100)),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _municipioCtrl, decoration: const InputDecoration(labelText: 'Municipio / Alcaldía *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _municipioCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Municipio / Alcaldía *', counterText: ''), validator: (v) => _validateText(v, 'Municipio', 2, 100)),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _estadoCtrl, decoration: const InputDecoration(labelText: 'Estado *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _estadoCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Estado *', counterText: ''), validator: (v) => _validateText(v, 'Estado', 2, 100)),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _cpCtrl, maxLength: 5, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Código Postal (5 dígitos) *', counterText: ''), validator: (v) => (v == null || v.trim().length != 5) ? '5 dígitos' : null),
+                                TextFormField(
+                                  controller: _cpCtrl,
+                                  maxLength: 5,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(labelText: 'Código Postal (5 dígitos) *', counterText: ''),
+                                  validator: (v) {
+                                    final clean = (v ?? '').trim();
+                                    final n = int.tryParse(clean);
+                                    if (!RegExp(r'^\d{5}$').hasMatch(clean) || n == null || n < 1000) {
+                                      return 'CP válido (01000–99999)';
+                                    }
+                                    return null;
+                                  },
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _ocupacionCtrl, decoration: const InputDecoration(labelText: 'Ocupación *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _ocupacionCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Ocupación *', counterText: ''), validator: (v) => _validateText(v, 'Ocupación', 2, 100)),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _empresaCtrl, decoration: const InputDecoration(labelText: 'Empresa *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                TextFormField(controller: _empresaCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Empresa *', counterText: ''), validator: (v) => _validateText(v, 'Empresa', 2, 100)),
                                 const SizedBox(height: 12),
                                 TextFormField(controller: _ingresoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *')),
                                 const SizedBox(height: 12),
                                 TextFormField(controller: _saldoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Saldo apertura cuenta (MXN)')),
                               ],
                               if (_step == 2) ...[
-                                TextFormField(controller: _correoCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Correo electrónico *'), validator: (v) => (v == null || !v.contains('@')) ? 'Correo inválido' : null),
-                                const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _passCtrl,
                                   obscureText: _obscure,
@@ -283,7 +405,14 @@ class _RegisterPageState extends State<RegisterPage> {
                                       onPressed: () => setState(() => _obscure = !_obscure),
                                     ),
                                   ),
-                                  validator: (v) => (v == null || v.length < 8) ? 'Mínimo 8 caracteres' : null,
+                                  validator: (v) {
+                                    final val = v ?? '';
+                                    if (_xssPattern.hasMatch(val)) return 'Caracteres no permitidos';
+                                    if (!RegExp(r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&._#\-])[A-Za-z\d@$!%*?&._#\-]{8,64}$').hasMatch(val)) {
+                                      return 'Incluye mayúscula, minúscula, número y símbolo';
+                                    }
+                                    return null;
+                                  },
                                 ),
                               ],
                               const SizedBox(height: 20),

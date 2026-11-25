@@ -235,6 +235,14 @@ class AuthCubit extends Cubit<AuthState> {
     }
   }
 
+  Future<Map<String, dynamic>> checkAvailability({
+    String? correo,
+    String? curp,
+    String? rfc,
+  }) {
+    return _repo.checkAvailability(correo: correo, curp: curp, rfc: rfc);
+  }
+
   void backToLogin() {
     emit(const AuthUnauthenticated());
   }

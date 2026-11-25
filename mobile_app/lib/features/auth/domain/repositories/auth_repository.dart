@@ -27,6 +27,12 @@ abstract class AuthRepository {
 
   Future<RegistrationResult> register(Map<String, dynamic> payload);
 
+  Future<Map<String, dynamic>> checkAvailability({
+    String? correo,
+    String? curp,
+    String? rfc,
+  });
+
   Future<RegistrationResult> recoverAccess({
     required String correo,
     required String curp,

@@ -21,6 +21,7 @@ import com.proyecto.servicios.model.cliente.RegisterResponse;
 import com.proyecto.servicios.model.cliente.RegistroClienteRequest;
 import com.proyecto.servicios.model.cliente.SessionStatusResponse;
 import com.proyecto.servicios.model.cliente.Verify2faRequest;
+import com.proyecto.servicios.repositorys.cliente.ClienteRepository;
 import com.proyecto.servicios.repositorys.cliente.CuentaRepository;
 import com.proyecto.servicios.repositorys.cliente.SecurityNonceRepository;
 import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
@@ -31,6 +32,7 @@ import com.proyecto.servicios.security.jwt.TokenValidationException;
 import com.proyecto.servicios.util.AesEncryptionUtil;
 import com.proyecto.servicios.util.FaceBiometricMatcher;
 import com.proyecto.servicios.util.TotpUtil;
+import com.proyecto.servicios.util.XssSanitizer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -42,7 +44,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -60,6 +64,7 @@ public class AuthService {
             "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[@$!%*?&._#\\-])[A-Za-z\\d@$!%*?&._#\\-]{8,}$";
 
     private final UsuarioRepository usuarioRepository;
+    private final ClienteRepository clienteRepository;
     private final CuentaRepository cuentaRepository;
     private final SecurityNonceRepository nonceRepository;
     private final ClienteService clienteService;
@@ -78,6 +83,7 @@ public class AuthService {
     private String aesIv;
 
     public AuthService(UsuarioRepository usuarioRepository,
+                       ClienteRepository clienteRepository,
                        CuentaRepository cuentaRepository,
                        SecurityNonceRepository nonceRepository,
                        ClienteService clienteService,
@@ -88,6 +94,7 @@ public class AuthService {
                        AesEncryptionUtil aesUtil,
                        ObjectMapper objectMapper) {
         this.usuarioRepository = usuarioRepository;
+        this.clienteRepository = clienteRepository;
         this.cuentaRepository = cuentaRepository;
         this.nonceRepository = nonceRepository;
         this.clienteService = clienteService;
@@ -323,6 +330,46 @@ public class AuthService {
                 .activeSince(usuario.getActiveSessionAt())
                 .faceIdEnabled(Boolean.TRUE.equals(usuario.getFaceIdEnabled()))
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> verificarDisponibilidad(String correo, String curp, String rfc) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        boolean correoDisponible = true;
+        boolean curpDisponible = true;
+        boolean rfcDisponible = true;
+        String mensaje = null;
+
+        if (correo != null && !correo.isBlank()) {
+            String clean = XssSanitizer.validarSinXss(correo, "correo").toLowerCase();
+            correoDisponible = !usuarioRepository.existsByCorreo(clean) && !clienteRepository.existsByCorreo(clean);
+            if (!correoDisponible) {
+                mensaje = "Este correo electrónico ya se encuentra registrado.";
+            }
+        }
+        if (curp != null && !curp.isBlank()) {
+            String cleanCurp = XssSanitizer.validarSinXss(curp, "curp").toUpperCase();
+            curpDisponible = !clienteRepository.existsByCurp(cleanCurp);
+            if (!curpDisponible && mensaje == null) {
+                mensaje = "Esta CURP ya está asociada a otra cuenta.";
+            }
+        }
+        if (rfc != null && !rfc.isBlank()) {
+            String cleanRfc = XssSanitizer.validarSinXss(rfc, "rfc").toUpperCase();
+            rfcDisponible = !clienteRepository.existsByRfc(cleanRfc);
+            if (!rfcDisponible && mensaje == null) {
+                mensaje = "Este RFC ya se encuentra registrado.";
+            }
+        }
+
+        result.put("correoDisponible", correoDisponible);
+        result.put("curpDisponible", curpDisponible);
+        result.put("rfcDisponible", rfcDisponible);
+        result.put("disponible", correoDisponible && curpDisponible && rfcDisponible);
+        if (mensaje != null) {
+            result.put("mensaje", mensaje);
+        }
+        return result;
     }
 
     @Transactional

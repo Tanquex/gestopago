@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -51,6 +52,16 @@ public class AuthController {
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         log.info("Recibida petición POST /auth/login");
         return ResponseEntity.ok(authService.login(request));
+    }
+
+    @GetMapping(value = "/check-availability", produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Verificar disponibilidad en tiempo real de correo, CURP y RFC",
+            description = "Permite a Web y Flutter validar en vivo si el correo, CURP o RFC ya están registrados antes de avanzar en el registro.")
+    public ResponseEntity<Map<String, Object>> checkAvailability(
+            @RequestParam(value = "correo", required = false) String correo,
+            @RequestParam(value = "curp", required = false) String curp,
+            @RequestParam(value = "rfc", required = false) String rfc) {
+        return ResponseEntity.ok(authService.verificarDisponibilidad(correo, curp, rfc));
     }
 
     @PostMapping(value = "/register", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)

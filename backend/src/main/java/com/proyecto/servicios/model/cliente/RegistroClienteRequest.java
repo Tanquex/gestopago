@@ -19,24 +19,24 @@ import java.time.LocalDate;
 public class RegistroClienteRequest {
 
     @NotBlank(message = "El nombre es obligatorio")
-    @Size(min = 2, max = 50, message = "El nombre debe tener entre 2 y 50 caracteres")
+    @Size(min = 2, max = 52, message = "El nombre debe tener entre 2 y 52 caracteres")
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]+$", message = "El nombre solo debe contener letras y espacios")
     @Schema(example = "Juan")
     private String nombre;
 
-    @Size(max = 50, message = "El segundo nombre no debe exceder 50 caracteres")
-    @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]*$", message = "El segundo nombre solo debe contener letras y espacios")
+    @Size(max = 52, message = "El segundo nombre no debe exceder 52 caracteres")
+    @Pattern(regexp = "^$|^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]{2,52}$", message = "El segundo nombre debe tener entre 2 y 52 letras y espacios")
     @Schema(example = "Carlos")
     private String segundoNombre;
 
     @NotBlank(message = "El apellido paterno es obligatorio")
-    @Size(min = 2, max = 50, message = "El apellido paterno debe tener entre 2 y 50 caracteres")
+    @Size(min = 2, max = 52, message = "El apellido paterno debe tener entre 2 y 52 caracteres")
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]+$", message = "El apellido paterno solo debe contener letras y espacios")
     @Schema(example = "Pérez")
     private String apellidoPaterno;
 
     @NotBlank(message = "El apellido materno es obligatorio")
-    @Size(min = 2, max = 50, message = "El apellido materno debe tener entre 2 y 50 caracteres")
+    @Size(min = 2, max = 52, message = "El apellido materno debe tener entre 2 y 52 caracteres")
     @Pattern(regexp = "^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\\s]+$", message = "El apellido materno solo debe contener letras y espacios")
     @Schema(example = "Gómez")
     private String apellidoMaterno;
