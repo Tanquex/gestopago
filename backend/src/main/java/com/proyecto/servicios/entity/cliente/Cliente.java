@@ -61,7 +61,7 @@ public class Cliente {
     @Column(name = "correo", nullable = false, unique = true, length = 100)
     private String correo;
 
-    @Column(name = "telefono_movil", nullable = false, length = 10)
+    @Column(name = "telefono_movil", nullable = false, unique = true, length = 10)
     private String telefonoMovil;
 
     @Column(name = "telefono_alternativo", length = 15)

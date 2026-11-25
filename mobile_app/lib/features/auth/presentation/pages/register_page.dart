@@ -144,10 +144,13 @@ class _RegisterPageState extends State<RegisterPage> {
     required String title,
     required TextEditingController targetCtrl,
     required Future<List<Map<String, String>>> Function(String) loader,
+    bool allowAddCustom = false,
+    Future<void> Function(String)? onAddCustom,
   }) async {
     final searchCtrl = TextEditingController(text: targetCtrl.text);
     List<Map<String, String>> items = [];
     bool loading = true;
+    bool adding = false;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -170,10 +173,16 @@ class _RegisterPageState extends State<RegisterPage> {
               });
             }
 
+            final queryText = searchCtrl.text.trim();
+            final hasExactMatch = items.any(
+              (item) => (item['nombre'] ?? '').trim().toLowerCase() == queryText.toLowerCase(),
+            );
+            final showAddButton = allowAddCustom && onAddCustom != null && queryText.length >= 2 && !hasExactMatch;
+
             return Padding(
               padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
               child: SizedBox(
-                height: 420,
+                height: 440,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -182,7 +191,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     TextField(
                       controller: searchCtrl,
                       decoration: InputDecoration(
-                        hintText: 'Buscar en catálogo oficial...',
+                        hintText: allowAddCustom ? 'Buscar o escribir nueva empresa...' : 'Buscar en catálogo oficial...',
                         prefixIcon: const Icon(Icons.search_rounded),
                         suffixIcon: IconButton(
                           icon: const Icon(Icons.check_rounded),
@@ -207,6 +216,36 @@ class _RegisterPageState extends State<RegisterPage> {
                         }
                       },
                     ),
+                    if (showAddButton) ...[
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: adding
+                            ? null
+                            : () async {
+                                setModalState(() => adding = true);
+                                try {
+                                  await onAddCustom(queryText);
+                                  targetCtrl.text = queryText;
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    setModalState(() => adding = false);
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(content: Text('No se pudo agregar: $e')),
+                                    );
+                                  }
+                                }
+                              },
+                        icon: adding
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.add_circle_outline_rounded, size: 18),
+                        label: Text('Agregar "$queryText" a la lista'),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Expanded(
                       child: loading
@@ -289,12 +328,13 @@ class _RegisterPageState extends State<RegisterPage> {
               correo: _correoCtrl.text.trim().toLowerCase(),
               curp: _curpCtrl.text.trim().toUpperCase(),
               rfc: _rfcCtrl.text.trim().toUpperCase(),
+              telefonoMovil: _telCtrl.text.trim(),
             );
         if (!mounted) return;
         if (res['disponible'] != true) {
           setState(() {
             _availabilityError = res['mensaje']?.toString() ??
-                'El correo, CURP o RFC ya están registrados.';
+                'El correo, teléfono móvil, CURP o RFC ya están registrados.';
           });
           return;
         }
@@ -646,14 +686,18 @@ class _RegisterPageState extends State<RegisterPage> {
                                   controller: _empresaCtrl,
                                   readOnly: true,
                                   decoration: const InputDecoration(
-                                    labelText: 'Empresa (API Clearbit) *',
+                                    labelText: 'Empresa (API + Lista comunitaria) *',
                                     suffixIcon: Icon(Icons.arrow_drop_down_rounded),
                                   ),
                                   validator: (v) => _validateText(v, 'Empresa', 2, 100),
                                   onTap: () => _openApiPicker(
-                                    title: 'Seleccionar Empresa (Clearbit)',
+                                    title: 'Seleccionar o Agregar Empresa',
                                     targetCtrl: _empresaCtrl,
                                     loader: context.read<AuthCubit>().searchEmpresas,
+                                    allowAddCustom: true,
+                                    onAddCustom: (name) async {
+                                      await context.read<AuthCubit>().addCustomEmpresa(name);
+                                    },
                                   ),
                                 ),
                                 const SizedBox(height: 12),

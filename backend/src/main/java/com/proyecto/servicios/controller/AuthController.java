@@ -55,13 +55,14 @@ public class AuthController {
     }
 
     @GetMapping(value = "/check-availability", produces = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "Verificar disponibilidad en tiempo real de correo, CURP y RFC",
-            description = "Permite a Web y Flutter validar en vivo si el correo, CURP o RFC ya están registrados antes de avanzar en el registro.")
+    @Operation(summary = "Verificar disponibilidad en tiempo real de correo, CURP, RFC y teléfono móvil",
+            description = "Permite a Web y Flutter validar en vivo si el correo, CURP, RFC o teléfono ya están registrados antes de avanzar en el registro.")
     public ResponseEntity<Map<String, Object>> checkAvailability(
             @RequestParam(value = "correo", required = false) String correo,
             @RequestParam(value = "curp", required = false) String curp,
-            @RequestParam(value = "rfc", required = false) String rfc) {
-        return ResponseEntity.ok(authService.verificarDisponibilidad(correo, curp, rfc));
+            @RequestParam(value = "rfc", required = false) String rfc,
+            @RequestParam(value = "telefonoMovil", required = false) String telefonoMovil) {
+        return ResponseEntity.ok(authService.verificarDisponibilidad(correo, curp, rfc, telefonoMovil));
     }
 
     @PostMapping(value = "/register", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)

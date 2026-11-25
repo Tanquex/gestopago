@@ -71,4 +71,11 @@ export const registroCatalogApi = {
     });
     return res.data || [];
   },
+
+  async addCustomEmpresa(nombre: string): Promise<EmpresaItem> {
+    const res = await apiClient.post<EmpresaItem>('/api/v1/catalogos-registro/empresas', {
+      nombre,
+    });
+    return res.data;
+  },
 };

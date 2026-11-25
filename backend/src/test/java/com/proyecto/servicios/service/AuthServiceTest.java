@@ -248,20 +248,24 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Verificar disponibilidad detecta correo, CURP y RFC duplicados en tiempo real")
+    @DisplayName("Verificar disponibilidad detecta correo, CURP, RFC y teléfono duplicados en tiempo real")
     void testVerificarDisponibilidad() {
         when(usuarioRepository.existsByCorreo("usado@gestopago.com")).thenReturn(true);
         when(usuarioRepository.existsByCorreo("libre@gestopago.com")).thenReturn(false);
         when(clienteRepository.existsByCorreo("libre@gestopago.com")).thenReturn(false);
         when(clienteRepository.existsByCurp("PEGJ950515HDFRMN02")).thenReturn(true);
+        when(clienteRepository.existsByTelefonoMovil("5512345678")).thenReturn(true);
+        when(clienteRepository.existsByTelefonoMovil("5599887766")).thenReturn(false);
 
-        var dup = authService.verificarDisponibilidad("usado@gestopago.com", "PEGJ950515HDFRMN02", null);
+        var dup = authService.verificarDisponibilidad("usado@gestopago.com", "PEGJ950515HDFRMN02", null, "5512345678");
         assertEquals(false, dup.get("correoDisponible"));
         assertEquals(false, dup.get("curpDisponible"));
+        assertEquals(false, dup.get("telefonoDisponible"));
         assertEquals(false, dup.get("disponible"));
 
-        var ok = authService.verificarDisponibilidad("libre@gestopago.com", null, null);
+        var ok = authService.verificarDisponibilidad("libre@gestopago.com", null, null, "5599887766");
         assertEquals(true, ok.get("correoDisponible"));
+        assertEquals(true, ok.get("telefonoDisponible"));
         assertEquals(true, ok.get("disponible"));
     }
 

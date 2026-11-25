@@ -1,6 +1,8 @@
 package com.proyecto.servicios.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.proyecto.servicios.entity.cliente.CatalogoEmpresa;
+import com.proyecto.servicios.repositorys.cliente.CatalogoEmpresaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -11,8 +13,10 @@ import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -23,11 +27,14 @@ class CatalogoRegistroServiceTest {
     @Mock
     private RestTemplate restTemplate;
 
+    @Mock
+    private CatalogoEmpresaRepository catalogoEmpresaRepository;
+
     private CatalogoRegistroService service;
 
     @BeforeEach
     void setUp() {
-        service = new CatalogoRegistroService(restTemplate, new ObjectMapper());
+        service = new CatalogoRegistroService(restTemplate, new ObjectMapper(), catalogoEmpresaRepository);
     }
 
     @Test
@@ -66,8 +73,23 @@ class CatalogoRegistroServiceTest {
         assertEquals(1, occ.size());
         assertEquals("Ingeniero de software", occ.get(0).get("nombre"));
 
+        when(catalogoEmpresaRepository.findTop20ByNombreNormalizadoContainingOrderByNombreAsc("bbva"))
+                .thenReturn(List.of(CatalogoEmpresa.builder().nombre("BBVA Custom").dominio("Catálogo comunidad").build()));
+
         List<Map<String, String>> emp = service.buscarEmpresas("bbva");
-        assertEquals(1, emp.size());
-        assertEquals("BBVA México", emp.get(0).get("nombre"));
+        assertEquals(2, emp.size());
+        assertEquals("BBVA Custom", emp.get(0).get("nombre"));
+        assertEquals("BBVA México", emp.get(1).get("nombre"));
+    }
+
+    @Test
+    @DisplayName("Registra empresa personalizada en PostgreSQL evitando duplicados por acentos/mayúsculas")
+    void registrarEmpresaPersonalizada() {
+        when(catalogoEmpresaRepository.findByNombreNormalizado("mi pyme mx")).thenReturn(Optional.empty());
+        when(catalogoEmpresaRepository.save(any(CatalogoEmpresa.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Map<String, String> created = service.registrarEmpresaPersonalizada("Mi PyME MX", null);
+        assertEquals("Mi PyME MX", created.get("nombre"));
+        assertEquals("USUARIO", created.get("origen"));
     }
 }

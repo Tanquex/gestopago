@@ -334,10 +334,16 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> verificarDisponibilidad(String correo, String curp, String rfc) {
+        return verificarDisponibilidad(correo, curp, rfc, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> verificarDisponibilidad(String correo, String curp, String rfc, String telefonoMovil) {
         Map<String, Object> result = new LinkedHashMap<>();
         boolean correoDisponible = true;
         boolean curpDisponible = true;
         boolean rfcDisponible = true;
+        boolean telefonoDisponible = true;
         String mensaje = null;
 
         if (correo != null && !correo.isBlank()) {
@@ -361,11 +367,19 @@ public class AuthService {
                 mensaje = "Este RFC ya se encuentra registrado.";
             }
         }
+        if (telefonoMovil != null && !telefonoMovil.isBlank()) {
+            String cleanTel = XssSanitizer.validarSinXss(telefonoMovil, "telefonoMovil").trim();
+            telefonoDisponible = !clienteRepository.existsByTelefonoMovil(cleanTel);
+            if (!telefonoDisponible && mensaje == null) {
+                mensaje = "Este número de teléfono móvil ya está registrado en otra cuenta.";
+            }
+        }
 
         result.put("correoDisponible", correoDisponible);
         result.put("curpDisponible", curpDisponible);
         result.put("rfcDisponible", rfcDisponible);
-        result.put("disponible", correoDisponible && curpDisponible && rfcDisponible);
+        result.put("telefonoDisponible", telefonoDisponible);
+        result.put("disponible", correoDisponible && curpDisponible && rfcDisponible && telefonoDisponible);
         if (mensaje != null) {
             result.put("mensaje", mensaje);
         }

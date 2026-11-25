@@ -142,6 +142,7 @@ class AuthRepositoryImpl implements AuthRepository {
     String? correo,
     String? curp,
     String? rfc,
+    String? telefonoMovil,
   }) async {
     try {
       final response = await _client.dio.get(
@@ -150,6 +151,7 @@ class AuthRepositoryImpl implements AuthRepository {
           if (correo != null && correo.isNotEmpty) 'correo': correo.trim().toLowerCase(),
           if (curp != null && curp.isNotEmpty) 'curp': curp.trim().toUpperCase(),
           if (rfc != null && rfc.isNotEmpty) 'rfc': rfc.trim().toUpperCase(),
+          if (telefonoMovil != null && telefonoMovil.isNotEmpty) 'telefonoMovil': telefonoMovil.trim(),
         },
       );
       return Map<String, dynamic>.from(response.data as Map);
@@ -192,6 +194,16 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<List<Map<String, String>>> searchEmpresas(String query) async {
     final res = await _client.dio.get('/api/v1/catalogos-registro/empresas', queryParameters: {'q': query});
     return (res.data as List).map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  @override
+  Future<Map<String, String>> addCustomEmpresa(String nombre) async {
+    try {
+      final res = await _client.dio.post('/api/v1/catalogos-registro/empresas', data: {'nombre': nombre.trim()});
+      return Map<String, String>.from(res.data as Map);
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
   }
 
   @override

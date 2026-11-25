@@ -26,6 +26,8 @@ public interface ClienteRepository extends JpaRepository<Cliente, Long>, JpaSpec
 
     boolean existsByCorreo(String correo);
 
+    boolean existsByTelefonoMovil(String telefonoMovil);
+
     Page<Cliente> findByActivoTrue(Pageable pageable);
 
     @Query("SELECT c FROM Cliente c JOIN c.cuentas cu WHERE cu.numeroCuenta = :numeroCuenta")

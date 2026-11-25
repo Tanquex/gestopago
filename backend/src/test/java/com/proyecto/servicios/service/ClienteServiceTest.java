@@ -195,6 +195,21 @@ class ClienteServiceTest {
     }
 
     @Test
+    @DisplayName("Rechazar registro si el Teléfono móvil ya existe")
+    void testRegistrarCliente_TelefonoDuplicado_LanzaExcepcion() {
+        when(clienteRepository.existsByCurp(anyString())).thenReturn(false);
+        when(clienteRepository.existsByRfc(anyString())).thenReturn(false);
+        when(clienteRepository.existsByCorreo(anyString())).thenReturn(false);
+        when(usuarioRepository.existsByCorreo(anyString())).thenReturn(false);
+        when(clienteRepository.existsByTelefonoMovil(requestValido.getTelefonoMovil())).thenReturn(true);
+
+        assertThrows(ClienteYaExisteException.class, () ->
+                clienteService.registrarCliente(requestValido));
+
+        verify(clienteRepository, never()).save(any(Cliente.class));
+    }
+
+    @Test
     @DisplayName("Consultar clientes dinámicamente con filtros combinados")
     void testConsultarClientes_Dinamico() {
         Cliente cliente = Cliente.builder()

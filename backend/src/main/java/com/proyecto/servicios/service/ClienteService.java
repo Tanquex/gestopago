@@ -46,6 +46,7 @@ public class ClienteService {
     private final DomicilioRepository domicilioRepository;
     private final GeneradorCuentaUtil generadorCuentaUtil;
     private final PasswordEncoder passwordEncoder;
+    private CatalogoRegistroService catalogoRegistroService;
 
     public ClienteService(ClienteRepository clienteRepository,
                           CuentaRepository cuentaRepository,
@@ -59,6 +60,11 @@ public class ClienteService {
         this.domicilioRepository = domicilioRepository;
         this.generadorCuentaUtil = generadorCuentaUtil;
         this.passwordEncoder = passwordEncoder;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCatalogoRegistroService(CatalogoRegistroService catalogoRegistroService) {
+        this.catalogoRegistroService = catalogoRegistroService;
     }
 
     @Transactional
@@ -99,6 +105,11 @@ public class ClienteService {
             log.warn("Rechazo de registro: Correo ya registrado: {}", correoLimpio);
             throw new ClienteYaExisteException("Ya existe un cliente registrado con el correo: " + correoLimpio);
         }
+        String telefonoLimpio = request.getTelefonoMovil().trim();
+        if (clienteRepository.existsByTelefonoMovil(telefonoLimpio)) {
+            log.warn("Rechazo de registro: Teléfono móvil ya registrado: {}", telefonoLimpio);
+            throw new ClienteYaExisteException("Ya existe un cliente registrado con el teléfono móvil: " + telefonoLimpio);
+        }
 
         // 3. Crear Domicilio y Cliente (sanitizando domicilio contra XSS)
         Domicilio domicilio = request.getDomicilio().toEntity();
@@ -125,7 +136,7 @@ public class ClienteService {
                 .nacionalidad(request.getNacionalidad() != null ? XssSanitizer.validarSinXss(request.getNacionalidad(), "nacionalidad") : "Mexicana")
                 .estadoCivil(request.getEstadoCivil().trim().toUpperCase())
                 .correo(correoLimpio)
-                .telefonoMovil(request.getTelefonoMovil().trim())
+                .telefonoMovil(telefonoLimpio)
                 .telefonoAlternativo(request.getTelefonoAlternativo() != null ? request.getTelefonoAlternativo().trim() : null)
                 .ocupacion(ocupacionLimpia)
                 .empresa(empresaLimpia)
@@ -134,6 +145,14 @@ public class ClienteService {
                 .build();
 
         cliente = clienteRepository.save(cliente);
+
+        if (catalogoRegistroService != null && !empresaLimpia.isBlank()) {
+            try {
+                catalogoRegistroService.registrarEmpresaPersonalizada(empresaLimpia, null);
+            } catch (Exception ex) {
+                log.debug("No se pudo guardar empresa {} en catálogo comunitario: {}", empresaLimpia, ex.getMessage());
+            }
+        }
 
         // 4. Crear Cuenta bancaria automática asociada
         String numeroCuenta = generadorCuentaUtil.generarNumeroCuentaUnico();
@@ -240,7 +259,11 @@ public class ClienteService {
             }
         }
         if (request.getTelefonoMovil() != null && !request.getTelefonoMovil().isBlank()) {
-            cliente.setTelefonoMovil(request.getTelefonoMovil().trim());
+            String nuevoTel = request.getTelefonoMovil().trim();
+            if (!nuevoTel.equals(cliente.getTelefonoMovil()) && clienteRepository.existsByTelefonoMovil(nuevoTel)) {
+                throw new ClienteYaExisteException("El teléfono móvil ya está en uso por otro cliente: " + nuevoTel);
+            }
+            cliente.setTelefonoMovil(nuevoTel);
         }
         if (request.getTelefonoAlternativo() != null) {
             cliente.setTelefonoAlternativo(request.getTelefonoAlternativo().trim());

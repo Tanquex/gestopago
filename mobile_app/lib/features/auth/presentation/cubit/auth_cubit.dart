@@ -239,8 +239,9 @@ class AuthCubit extends Cubit<AuthState> {
     String? correo,
     String? curp,
     String? rfc,
+    String? telefonoMovil,
   }) {
-    return _repo.checkAvailability(correo: correo, curp: curp, rfc: rfc);
+    return _repo.checkAvailability(correo: correo, curp: curp, rfc: rfc, telefonoMovil: telefonoMovil);
   }
 
   Future<List<Map<String, String>>> fetchEstados() => _repo.fetchEstados();
@@ -250,6 +251,7 @@ class AuthCubit extends Cubit<AuthState> {
   Future<Map<String, dynamic>> lookupPostalCode(String cp) => _repo.lookupPostalCode(cp);
   Future<List<Map<String, String>>> searchOcupaciones(String query) => _repo.searchOcupaciones(query);
   Future<List<Map<String, String>>> searchEmpresas(String query) => _repo.searchEmpresas(query);
+  Future<Map<String, String>> addCustomEmpresa(String nombre) => _repo.addCustomEmpresa(nombre);
 
   void backToLogin() {
     emit(const AuthUnauthenticated());

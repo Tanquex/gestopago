@@ -87,6 +87,7 @@ export const RegisterPage: React.FC = () => {
   const [emailAvail, setEmailAvail] = useState<AvailabilityState>('idle');
   const [curpAvail, setCurpAvail] = useState<AvailabilityState>('idle');
   const [rfcAvail, setRfcAvail] = useState<AvailabilityState>('idle');
+  const [phoneAvail, setPhoneAvail] = useState<AvailabilityState>('idle');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RegisterResponse | null>(null);
@@ -212,6 +213,30 @@ export const RegisterPage: React.FC = () => {
     };
   }, [form.rfc, rfcVal.valid]);
 
+  // Disponibilidad en vivo: Teléfono móvil
+  useEffect(() => {
+    if (!phoneVal.valid) {
+      setPhoneAvail('idle');
+      return;
+    }
+    setPhoneAvail('checking');
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiClient.get('/auth/check-availability', {
+          params: { telefonoMovil: form.telefonoMovil.trim() },
+        });
+        if (!cancelled) setPhoneAvail(res.data.telefonoDisponible ? 'available' : 'taken');
+      } catch {
+        if (!cancelled) setPhoneAvail('idle');
+      }
+    }, 360);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.telefonoMovil, phoneVal.valid]);
+
   // Consulta automática de CP en Zippopotam + cruce con INEGI
   useEffect(() => {
     if (!cpVal.valid) {
@@ -306,6 +331,10 @@ export const RegisterPage: React.FC = () => {
     return items.map((e) => ({ label: e.nombre, sublabel: e.dominio }));
   }, []);
 
+  const handleAddCustomEmpresa = useCallback(async (nombre: string) => {
+    await registroCatalogApi.addCustomEmpresa(nombre);
+  }, []);
+
   const step1Valid =
     nombreVal.valid &&
     segundoNombreVal.valid &&
@@ -318,6 +347,8 @@ export const RegisterPage: React.FC = () => {
     rfcVal.valid &&
     emailAvail !== 'taken' &&
     emailAvail !== 'checking' &&
+    phoneAvail !== 'taken' &&
+    phoneAvail !== 'checking' &&
     curpAvail !== 'taken' &&
     curpAvail !== 'checking' &&
     rfcAvail !== 'taken' &&
@@ -360,6 +391,10 @@ export const RegisterPage: React.FC = () => {
       }));
       if (emailAvail === 'taken') {
         setError('Este correo ya está registrado. Inicia sesión o usa otro correo para continuar.');
+        return;
+      }
+      if (phoneAvail === 'taken') {
+        setError('Este número de teléfono móvil ya está registrado en otra cuenta.');
         return;
       }
       if (curpAvail === 'taken' || rfcAvail === 'taken') {
@@ -725,9 +760,14 @@ export const RegisterPage: React.FC = () => {
                 value={form.telefonoMovil}
                 onBlur={() => markTouched('telefonoMovil')}
                 onChange={(e) => update('telefonoMovil', e.target.value.replace(/\D/g, ''))}
-                className={`${baseInput} font-mono ${fieldBorder('telefonoMovil', phoneVal)}`}
+                className={`${baseInput} font-mono ${fieldBorder('telefonoMovil', phoneVal, phoneAvail)}`}
               />
-              {renderFieldMsg('telefonoMovil', phoneVal)}
+              {renderFieldMsg(
+                'telefonoMovil',
+                phoneVal,
+                phoneAvail,
+                'Este número de teléfono móvil ya está registrado en otra cuenta.',
+              )}
             </div>
 
             <div>
@@ -967,11 +1007,13 @@ export const RegisterPage: React.FC = () => {
 
             <div>
               <SearchableApiSelect
-                label="Empresa (API Clearbit) *"
-                placeholder="Buscar empresa (BBVA, Telcel...)"
+                label="Empresa (API + Lista comunitaria) *"
+                placeholder="Buscar o agregar tu empresa..."
                 value={form.empresa}
                 borderClass={fieldBorder('empresa', empresaVal)}
                 fetchOptions={fetchEmpresaOptions}
+                allowAddCustom
+                onAddCustom={handleAddCustomEmpresa}
                 onBlur={() => markTouched('empresa')}
                 onChange={(v) => update('empresa', v)}
               />

@@ -2,11 +2,15 @@ package com.proyecto.servicios.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.proyecto.servicios.entity.cliente.CatalogoEmpresa;
+import com.proyecto.servicios.exception.ValidacionNegocioException;
+import com.proyecto.servicios.repositorys.cliente.CatalogoEmpresaRepository;
 import com.proyecto.servicios.util.XssSanitizer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -42,18 +46,27 @@ public class CatalogoRegistroService {
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+    private final CatalogoEmpresaRepository catalogoEmpresaRepository;
 
     private final Map<String, List<Map<String, String>>> listCache = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> cpCache = new ConcurrentHashMap<>();
 
     @Autowired
-    public CatalogoRegistroService(ObjectMapper objectMapper) {
-        this(crearRestTemplateConTimeout(), objectMapper);
+    public CatalogoRegistroService(ObjectMapper objectMapper,
+                                   CatalogoEmpresaRepository catalogoEmpresaRepository) {
+        this(crearRestTemplateConTimeout(), objectMapper, catalogoEmpresaRepository);
     }
 
     CatalogoRegistroService(RestTemplate restTemplate, ObjectMapper objectMapper) {
+        this(restTemplate, objectMapper, null);
+    }
+
+    CatalogoRegistroService(RestTemplate restTemplate,
+                            ObjectMapper objectMapper,
+                            CatalogoEmpresaRepository catalogoEmpresaRepository) {
         this.restTemplate = restTemplate;
         this.objectMapper = objectMapper;
+        this.catalogoEmpresaRepository = catalogoEmpresaRepository;
     }
 
     private static RestTemplate crearRestTemplateConTimeout() {
@@ -97,11 +110,85 @@ public class CatalogoRegistroService {
 
     public List<Map<String, String>> buscarEmpresas(String query) {
         String clean = XssSanitizer.validarSinXss(query != null ? query : "", "empresa").trim();
-        if (clean.length() < 2) {
-            return listCache.computeIfAbsent("emp:default", k -> cargarEmpresasIniciales());
+
+        Set<String> seen = new LinkedHashSet<>();
+        List<Map<String, String>> combined = new ArrayList<>();
+
+        if (catalogoEmpresaRepository != null) {
+            List<CatalogoEmpresa> guardadas = clean.length() < 2
+                    ? catalogoEmpresaRepository.findTop20ByOrderByFechaCreacionDesc()
+                    : catalogoEmpresaRepository.findTop20ByNombreNormalizadoContainingOrderByNombreAsc(sinAcentos(clean));
+            for (CatalogoEmpresa emp : guardadas) {
+                String nom = emp.getNombre() != null ? emp.getNombre().trim() : "";
+                if (!nom.isBlank() && !XssSanitizer.containsXss(nom) && seen.add(nom.toLowerCase(Locale.ROOT))) {
+                    String dom = (emp.getDominio() != null && !emp.getDominio().isBlank())
+                            ? emp.getDominio().trim()
+                            : "Catálogo comunidad";
+                    combined.add(Map.of("nombre", nom, "dominio", dom));
+                }
+            }
         }
-        String cacheKey = "emp:" + clean.toLowerCase(Locale.ROOT);
-        return listCache.computeIfAbsent(cacheKey, k -> consultarClearbitEmpresas(clean));
+
+        List<Map<String, String>> externas = clean.length() < 2
+                ? listCache.computeIfAbsent("emp:default", k -> cargarEmpresasIniciales())
+                : listCache.computeIfAbsent("emp:" + clean.toLowerCase(Locale.ROOT), k -> consultarClearbitEmpresas(clean));
+
+        for (Map<String, String> item : externas) {
+            String nom = item.get("nombre");
+            if (nom != null && !nom.isBlank() && seen.add(nom.toLowerCase(Locale.ROOT))) {
+                combined.add(item);
+            }
+        }
+        return combined;
+    }
+
+    @Transactional
+    public Map<String, String> registrarEmpresaPersonalizada(String nombre, String dominio) {
+        String clean = XssSanitizer.validarSinXss(nombre != null ? nombre : "", "empresa").trim();
+        if (clean.length() < 2 || clean.length() > 100) {
+            throw new ValidacionNegocioException("El nombre de la empresa debe tener entre 2 y 100 caracteres.");
+        }
+        String cleanDom = "";
+        if (dominio != null && !dominio.isBlank()) {
+            cleanDom = XssSanitizer.validarSinXss(dominio, "dominio").trim();
+            if (cleanDom.length() > 120) {
+                cleanDom = cleanDom.substring(0, 120);
+            }
+        }
+        String norm = sinAcentos(clean);
+        if (norm.length() > 100) {
+            norm = norm.substring(0, 100);
+        }
+
+        if (catalogoEmpresaRepository != null) {
+            var existente = catalogoEmpresaRepository.findByNombreNormalizado(norm);
+            if (existente.isPresent()) {
+                CatalogoEmpresa emp = existente.get();
+                return Map.of(
+                        "nombre", emp.getNombre(),
+                        "dominio", emp.getDominio() != null ? emp.getDominio() : "Catálogo comunidad",
+                        "origen", emp.getOrigen() != null ? emp.getOrigen() : "USUARIO"
+                );
+            }
+            CatalogoEmpresa nueva = CatalogoEmpresa.builder()
+                    .nombre(clean)
+                    .nombreNormalizado(norm)
+                    .dominio(cleanDom.isBlank() ? null : cleanDom)
+                    .origen("USUARIO")
+                    .build();
+            CatalogoEmpresa saved = catalogoEmpresaRepository.save(nueva);
+            return Map.of(
+                    "nombre", saved.getNombre(),
+                    "dominio", saved.getDominio() != null ? saved.getDominio() : "Catálogo comunidad",
+                    "origen", saved.getOrigen()
+            );
+        }
+
+        return Map.of(
+                "nombre", clean,
+                "dominio", cleanDom.isBlank() ? "Catálogo comunidad" : cleanDom,
+                "origen", "USUARIO"
+        );
     }
 
     private List<Map<String, String>> cargarEstadosInegi() {
