@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -10,9 +10,15 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  MapPin,
   ShieldCheck,
 } from 'lucide-react';
 import { apiClient } from '../core/api/apiClient';
+import {
+  CatalogoClaveNombre,
+  ColoniaItem,
+  registroCatalogApi,
+} from '../core/api/registroCatalogApi';
 import { sanitizeInput } from '../core/security/inCodeCrypto';
 import {
   evaluatePasswordStrength,
@@ -30,8 +36,11 @@ import {
 import { RegisterResponse } from '../core/types';
 import { AuthLayout } from '../components/AuthLayout';
 import { QrCodeBox } from '../components/QrCodeBox';
+import { SearchableApiSelect } from '../components/SearchableApiSelect';
 
 type AvailabilityState = 'idle' | 'checking' | 'available' | 'taken';
+
+const COMMON_MX_ZIPCODES = ['06600', '03100', '06700', '44100', '64000', '72000', '20000', '77500'];
 
 export const RegisterPage: React.FC = () => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -55,7 +64,7 @@ export const RegisterPage: React.FC = () => {
     numeroExterior: '',
     colonia: '',
     municipio: '',
-    estado: 'Ciudad de México',
+    estado: '',
     codigoPostal: '',
     ocupacion: '',
     empresa: '',
@@ -64,6 +73,16 @@ export const RegisterPage: React.FC = () => {
     password: '',
     confirmPassword: '',
   });
+
+  // Catálogos en vivo (INEGI, Zippopotam, ESCO, Clearbit)
+  const [estadosList, setEstadosList] = useState<CatalogoClaveNombre[]>([]);
+  const [selectedCveEstado, setSelectedCveEstado] = useState('');
+  const [municipiosList, setMunicipiosList] = useState<CatalogoClaveNombre[]>([]);
+  const [selectedCveMunicipio, setSelectedCveMunicipio] = useState('');
+  const [cpColonias, setCpColonias] = useState<string[]>([]);
+  const [inegiColonias, setInegiColonias] = useState<ColoniaItem[]>([]);
+  const [customColoniaMode, setCustomColoniaMode] = useState(false);
+  const [cpStatus, setCpStatus] = useState<'idle' | 'loading' | 'found' | 'not_found'>('idle');
 
   const [emailAvail, setEmailAvail] = useState<AvailabilityState>('idle');
   const [curpAvail, setCurpAvail] = useState<AvailabilityState>('idle');
@@ -81,7 +100,21 @@ export const RegisterPage: React.FC = () => {
     setTouched((prev) => ({ ...prev, [key]: true }));
   };
 
-  // Validaciones en tiempo real por campo
+  // Cargar los 32 estados reales de INEGI al abrir el registro
+  useEffect(() => {
+    let active = true;
+    registroCatalogApi
+      .fetchEstados()
+      .then((list) => {
+        if (active) setEstadosList(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Validaciones en tiempo real
   const nombreVal = validatePersonName(form.nombre, 'Nombre', true);
   const segundoNombreVal = validatePersonName(form.segundoNombre, 'Segundo nombre', false);
   const paternoVal = validatePersonName(form.apellidoPaterno, 'Apellido paterno', true);
@@ -107,7 +140,7 @@ export const RegisterPage: React.FC = () => {
   const confirmMatch =
     form.confirmPassword.length > 0 && form.password === form.confirmPassword;
 
-  // Verificación en vivo en servidor: Correo electrónico
+  // Disponibilidad en vivo: Correo
   useEffect(() => {
     if (!emailVal.valid) {
       setEmailAvail('idle');
@@ -120,20 +153,18 @@ export const RegisterPage: React.FC = () => {
         const res = await apiClient.get('/auth/check-availability', {
           params: { correo: form.correo.trim().toLowerCase() },
         });
-        if (!cancelled) {
-          setEmailAvail(res.data.correoDisponible ? 'available' : 'taken');
-        }
+        if (!cancelled) setEmailAvail(res.data.correoDisponible ? 'available' : 'taken');
       } catch {
         if (!cancelled) setEmailAvail('idle');
       }
-    }, 380);
+    }, 360);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, [form.correo, emailVal.valid]);
 
-  // Verificación en vivo en servidor: CURP
+  // Disponibilidad en vivo: CURP
   useEffect(() => {
     if (!curpVal.valid) {
       setCurpAvail('idle');
@@ -146,20 +177,18 @@ export const RegisterPage: React.FC = () => {
         const res = await apiClient.get('/auth/check-availability', {
           params: { curp: form.curp.trim().toUpperCase() },
         });
-        if (!cancelled) {
-          setCurpAvail(res.data.curpDisponible ? 'available' : 'taken');
-        }
+        if (!cancelled) setCurpAvail(res.data.curpDisponible ? 'available' : 'taken');
       } catch {
         if (!cancelled) setCurpAvail('idle');
       }
-    }, 380);
+    }, 360);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, [form.curp, curpVal.valid]);
 
-  // Verificación en vivo en servidor: RFC
+  // Disponibilidad en vivo: RFC
   useEffect(() => {
     if (!rfcVal.valid) {
       setRfcAvail('idle');
@@ -172,18 +201,110 @@ export const RegisterPage: React.FC = () => {
         const res = await apiClient.get('/auth/check-availability', {
           params: { rfc: form.rfc.trim().toUpperCase() },
         });
-        if (!cancelled) {
-          setRfcAvail(res.data.rfcDisponible ? 'available' : 'taken');
-        }
+        if (!cancelled) setRfcAvail(res.data.rfcDisponible ? 'available' : 'taken');
       } catch {
         if (!cancelled) setRfcAvail('idle');
       }
-    }, 380);
+    }, 360);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, [form.rfc, rfcVal.valid]);
+
+  // Consulta automática de CP en Zippopotam + cruce con INEGI
+  useEffect(() => {
+    if (!cpVal.valid) {
+      setCpStatus('idle');
+      return;
+    }
+    setCpStatus('loading');
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await registroCatalogApi.lookupPostalCode(form.codigoPostal.trim());
+        if (cancelled) return;
+        if (data.encontrado && data.estado) {
+          setCpStatus('found');
+          setCpColonias(data.colonias || []);
+          setSelectedCveEstado(data.cveEstado || '');
+          setMunicipiosList(data.municipios || []);
+          setCustomColoniaMode(false);
+          setForm((prev) => ({
+            ...prev,
+            estado: data.estado || prev.estado,
+            colonia: (data.colonias && data.colonias[0]) || prev.colonia,
+          }));
+          setTouched((prev) => ({ ...prev, estado: true, colonia: true }));
+        } else {
+          setCpStatus('not_found');
+          setCpColonias([]);
+        }
+      } catch {
+        if (!cancelled) setCpStatus('not_found');
+      }
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.codigoPostal, cpVal.valid]);
+
+  const handleEstadoSelect = async (cveEstado: string) => {
+    const found = estadosList.find((e) => e.clave === cveEstado);
+    setSelectedCveEstado(cveEstado);
+    setSelectedCveMunicipio('');
+    setInegiColonias([]);
+    setMunicipiosList([]);
+    update('estado', found?.nombre || '');
+    setForm((prev) => ({ ...prev, municipio: '', colonia: '' }));
+    if (cveEstado) {
+      try {
+        const muns = await registroCatalogApi.fetchMunicipios(cveEstado);
+        setMunicipiosList(muns);
+      } catch {
+        setMunicipiosList([]);
+      }
+    }
+  };
+
+  const handleMunicipioSelect = async (cveMun: string) => {
+    const found = municipiosList.find((m) => m.clave === cveMun);
+    setSelectedCveMunicipio(cveMun);
+    update('municipio', found?.nombre || '');
+    if (selectedCveEstado && cveMun) {
+      try {
+        const cols = await registroCatalogApi.fetchColonias(selectedCveEstado, cveMun);
+        setInegiColonias(cols);
+        if (!form.colonia && cols.length > 0) {
+          update('colonia', cols[0].nombre);
+        }
+      } catch {
+        setInegiColonias([]);
+      }
+    }
+  };
+
+  const mergedColonias = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cpColonias) {
+      if (c.trim()) set.add(c.trim());
+    }
+    for (const item of inegiColonias) {
+      if (item.nombre.trim()) set.add(item.nombre.trim());
+    }
+    return Array.from(set);
+  }, [cpColonias, inegiColonias]);
+
+  const fetchOcupacionOptions = useCallback(async (q: string) => {
+    const items = await registroCatalogApi.searchOcupaciones(q);
+    return items.map((o) => ({ label: o.nombre, sublabel: 'ESCO' }));
+  }, []);
+
+  const fetchEmpresaOptions = useCallback(async (q: string) => {
+    const items = await registroCatalogApi.searchEmpresas(q);
+    return items.map((e) => ({ label: e.nombre, sublabel: e.dominio }));
+  }, []);
 
   const step1Valid =
     nombreVal.valid &&
@@ -268,7 +389,7 @@ export const RegisterPage: React.FC = () => {
         saldoInicial: true,
       }));
       if (!step2Valid) {
-        setError('Completa correctamente todos los datos de domicilio y perfil financiero.');
+        setError('Selecciona o completa correctamente tu domicilio, ocupación y empresa.');
         return;
       }
       setStep(3);
@@ -322,7 +443,7 @@ export const RegisterPage: React.FC = () => {
       if (errores && Object.keys(errores).length > 0) {
         setError(Object.values(errores)[0]);
       } else {
-        setError(axiosErr?.response?.data?.mensaje || 'No se pudo completar el registro. Verifica tus datos.');
+        setError(axiosErr?.response?.data?.mensaje || 'No se pudo completar el registro.');
       }
     } finally {
       setLoading(false);
@@ -426,7 +547,7 @@ export const RegisterPage: React.FC = () => {
       return (
         <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
           <Loader2 className="h-3 w-3 animate-spin" />
-          <span>Verificando disponibilidad en servidor...</span>
+          <span>Verificando disponibilidad...</span>
         </p>
       );
     }
@@ -458,7 +579,7 @@ export const RegisterPage: React.FC = () => {
   return (
     <AuthLayout
       title="Crear cuenta nueva"
-      subtitle="Validación en tiempo real y verificación automática de identidad."
+      subtitle="Catálogos en vivo (INEGI, Zippopotam, ESCO, Clearbit) y validación en tiempo real."
       maxWidthClass="max-w-xl"
     >
       <div className="mb-5 flex items-center justify-between gap-2">
@@ -665,6 +786,146 @@ export const RegisterPage: React.FC = () => {
 
         {step === 2 && (
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <div className="mb-1 flex items-center justify-between">
+                <label className="flex items-center gap-1 text-xs font-semibold text-slate-600">
+                  <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                  Código Postal (5 dígitos • autocompleta Estado y Colonias) *
+                </label>
+                {cpStatus === 'loading' && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
+              </div>
+              <input
+                required
+                list="mx-zipcodes"
+                maxLength={5}
+                inputMode="numeric"
+                value={form.codigoPostal}
+                onBlur={() => markTouched('codigoPostal')}
+                onChange={(e) => update('codigoPostal', e.target.value.replace(/\D/g, ''))}
+                placeholder="Ej. 06600, 03100, 44100..."
+                className={`${baseInput} font-mono ${fieldBorder('codigoPostal', cpVal)}`}
+              />
+              <datalist id="mx-zipcodes">
+                {COMMON_MX_ZIPCODES.map((z) => (
+                  <option key={z} value={z} />
+                ))}
+              </datalist>
+              {renderFieldMsg('codigoPostal', cpVal)}
+              {cpStatus === 'found' && (
+                <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                  ✓ Código postal encontrado vía Zippopotam + INEGI ({cpColonias.length} colonias)
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Estado (INEGI) *</label>
+              {estadosList.length > 0 ? (
+                <select
+                  required
+                  value={selectedCveEstado}
+                  onBlur={() => markTouched('estado')}
+                  onChange={(e) => handleEstadoSelect(e.target.value)}
+                  className={`${baseInput} ${fieldBorder('estado', estadoVal)}`}
+                >
+                  <option value="">Selecciona un estado...</option>
+                  {estadosList.map((e) => (
+                    <option key={e.clave} value={e.clave}>
+                      {e.nombre}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  required
+                  value={form.estado}
+                  onChange={(e) => update('estado', e.target.value)}
+                  className={`${baseInput} ${fieldBorder('estado', estadoVal)}`}
+                />
+              )}
+              {renderFieldMsg('estado', estadoVal)}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Municipio / Alcaldía (INEGI) *</label>
+              {municipiosList.length > 0 ? (
+                <select
+                  required
+                  value={selectedCveMunicipio}
+                  onBlur={() => markTouched('municipio')}
+                  onChange={(e) => handleMunicipioSelect(e.target.value)}
+                  className={`${baseInput} ${fieldBorder('municipio', municipioVal)}`}
+                >
+                  <option value="">Selecciona municipio / alcaldía...</option>
+                  {municipiosList.map((m) => (
+                    <option key={m.clave} value={m.clave}>
+                      {m.nombre}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  required
+                  value={form.municipio}
+                  onBlur={() => markTouched('municipio')}
+                  onChange={(e) => update('municipio', e.target.value)}
+                  placeholder="Primero ingresa CP o Estado"
+                  className={`${baseInput} ${fieldBorder('municipio', municipioVal)}`}
+                />
+              )}
+              {renderFieldMsg('municipio', municipioVal)}
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Colonia / Asentamiento *</label>
+              {mergedColonias.length > 0 && !customColoniaMode ? (
+                <select
+                  required
+                  value={mergedColonias.includes(form.colonia) ? form.colonia : ''}
+                  onBlur={() => markTouched('colonia')}
+                  onChange={(e) => {
+                    if (e.target.value === '__OTHER__') {
+                      setCustomColoniaMode(true);
+                      update('colonia', '');
+                    } else {
+                      update('colonia', e.target.value);
+                    }
+                  }}
+                  className={`${baseInput} ${fieldBorder('colonia', coloniaVal)}`}
+                >
+                  <option value="">Selecciona una colonia ({mergedColonias.length} reales)...</option>
+                  {mergedColonias.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                  <option value="__OTHER__">Otra colonia (escribir manualmente)...</option>
+                </select>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    required
+                    maxLength={100}
+                    value={form.colonia}
+                    onBlur={() => markTouched('colonia')}
+                    onChange={(e) => update('colonia', e.target.value)}
+                    placeholder="Selecciona CP/Municipio arriba o escribe tu colonia"
+                    className={`${baseInput} ${fieldBorder('colonia', coloniaVal)}`}
+                  />
+                  {mergedColonias.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomColoniaMode(false)}
+                      className="shrink-0 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Lista
+                    </button>
+                  )}
+                </div>
+              )}
+              {renderFieldMsg('colonia', coloniaVal)}
+            </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">Calle *</label>
               <input
@@ -692,80 +953,27 @@ export const RegisterPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Colonia *</label>
-              <input
-                required
-                maxLength={100}
-                value={form.colonia}
-                onBlur={() => markTouched('colonia')}
-                onChange={(e) => update('colonia', e.target.value)}
-                className={`${baseInput} ${fieldBorder('colonia', coloniaVal)}`}
-              />
-              {renderFieldMsg('colonia', coloniaVal)}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Municipio / Alcaldía *</label>
-              <input
-                required
-                maxLength={100}
-                value={form.municipio}
-                onBlur={() => markTouched('municipio')}
-                onChange={(e) => update('municipio', e.target.value)}
-                className={`${baseInput} ${fieldBorder('municipio', municipioVal)}`}
-              />
-              {renderFieldMsg('municipio', municipioVal)}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Estado *</label>
-              <input
-                required
-                maxLength={100}
-                value={form.estado}
-                onBlur={() => markTouched('estado')}
-                onChange={(e) => update('estado', e.target.value)}
-                className={`${baseInput} ${fieldBorder('estado', estadoVal)}`}
-              />
-              {renderFieldMsg('estado', estadoVal)}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Código Postal (5 dígitos) *</label>
-              <input
-                required
-                maxLength={5}
-                inputMode="numeric"
-                value={form.codigoPostal}
-                onBlur={() => markTouched('codigoPostal')}
-                onChange={(e) => update('codigoPostal', e.target.value.replace(/\D/g, ''))}
-                className={`${baseInput} font-mono ${fieldBorder('codigoPostal', cpVal)}`}
-              />
-              {renderFieldMsg('codigoPostal', cpVal)}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Ocupación *</label>
-              <input
-                required
-                maxLength={100}
+              <SearchableApiSelect
+                label="Ocupación (API ESCO) *"
+                placeholder="Buscar ingeniero, contador..."
                 value={form.ocupacion}
+                borderClass={fieldBorder('ocupacion', ocupacionVal)}
+                fetchOptions={fetchOcupacionOptions}
                 onBlur={() => markTouched('ocupacion')}
-                onChange={(e) => update('ocupacion', e.target.value)}
-                className={`${baseInput} ${fieldBorder('ocupacion', ocupacionVal)}`}
+                onChange={(v) => update('ocupacion', v)}
               />
               {renderFieldMsg('ocupacion', ocupacionVal)}
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Empresa *</label>
-              <input
-                required
-                maxLength={100}
+              <SearchableApiSelect
+                label="Empresa (API Clearbit) *"
+                placeholder="Buscar empresa (BBVA, Telcel...)"
                 value={form.empresa}
+                borderClass={fieldBorder('empresa', empresaVal)}
+                fetchOptions={fetchEmpresaOptions}
                 onBlur={() => markTouched('empresa')}
-                onChange={(e) => update('empresa', e.target.value)}
-                className={`${baseInput} ${fieldBorder('empresa', empresaVal)}`}
+                onChange={(v) => update('empresa', v)}
               />
               {renderFieldMsg('empresa', empresaVal)}
             </div>

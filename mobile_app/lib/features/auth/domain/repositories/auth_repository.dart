@@ -33,6 +33,13 @@ abstract class AuthRepository {
     String? rfc,
   });
 
+  Future<List<Map<String, String>>> fetchEstados();
+  Future<List<Map<String, String>>> fetchMunicipios(String cveEstado);
+  Future<List<Map<String, String>>> fetchColonias(String cveEstado, String cveMunicipio);
+  Future<Map<String, dynamic>> lookupPostalCode(String cp);
+  Future<List<Map<String, String>>> searchOcupaciones(String query);
+  Future<List<Map<String, String>>> searchEmpresas(String query);
+
   Future<RegistrationResult> recoverAccess({
     required String correo,
     required String curp,

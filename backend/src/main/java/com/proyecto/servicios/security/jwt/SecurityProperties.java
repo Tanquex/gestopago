@@ -84,6 +84,7 @@ public class SecurityProperties {
                             "/auth/verify-2fa",
                             "/auth/face-id/login",
                             "/auth/.well-known/jwks.json",
+                            "/api/v1/catalogos-registro/**",
                             "/swagger-ui/**",
                             "/swagger-ui.html",
                             "/v3/api-docs/**",
@@ -170,6 +171,7 @@ public class SecurityProperties {
                     || "/auth/verify-2fa".equals(path)
                     || "/auth/face-id/login".equals(path)
                     || "/auth/.well-known/jwks.json".equals(path)
+                    || path.startsWith("/api/v1/catalogos-registro")
                     || path.startsWith("/swagger-ui")
                     || path.startsWith("/v3/api-docs")
                     || "/".equals(path)

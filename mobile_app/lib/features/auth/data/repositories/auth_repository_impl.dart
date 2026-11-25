@@ -159,6 +159,42 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<List<Map<String, String>>> fetchEstados() async {
+    final res = await _client.dio.get('/api/v1/catalogos-registro/estados');
+    return (res.data as List).map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  @override
+  Future<List<Map<String, String>>> fetchMunicipios(String cveEstado) async {
+    final res = await _client.dio.get('/api/v1/catalogos-registro/municipios/$cveEstado');
+    return (res.data as List).map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  @override
+  Future<List<Map<String, String>>> fetchColonias(String cveEstado, String cveMunicipio) async {
+    final res = await _client.dio.get('/api/v1/catalogos-registro/colonias/$cveEstado/$cveMunicipio');
+    return (res.data as List).map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> lookupPostalCode(String cp) async {
+    final res = await _client.dio.get('/api/v1/catalogos-registro/codigo-postal/$cp');
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  @override
+  Future<List<Map<String, String>>> searchOcupaciones(String query) async {
+    final res = await _client.dio.get('/api/v1/catalogos-registro/ocupaciones', queryParameters: {'q': query});
+    return (res.data as List).map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  @override
+  Future<List<Map<String, String>>> searchEmpresas(String query) async {
+    final res = await _client.dio.get('/api/v1/catalogos-registro/empresas', queryParameters: {'q': query});
+    return (res.data as List).map((e) => Map<String, String>.from(e as Map)).toList();
+  }
+
+  @override
   Future<RegistrationResult> recoverAccess({
     required String correo,
     required String curp,

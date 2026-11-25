@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -23,22 +22,34 @@ class _RegisterPageState extends State<RegisterPage> {
   final _rfcCtrl = TextEditingController();
   final _correoCtrl = TextEditingController();
   final _telCtrl = TextEditingController();
+
+  final _cpCtrl = TextEditingController();
   final _calleCtrl = TextEditingController();
   final _numExtCtrl = TextEditingController();
-  final _coloniaCtrl = TextEditingController();
-  final _municipioCtrl = TextEditingController();
-  final _estadoCtrl = TextEditingController(text: 'Ciudad de México');
-  final _cpCtrl = TextEditingController();
+  final _coloniaCustomCtrl = TextEditingController();
   final _ocupacionCtrl = TextEditingController();
   final _empresaCtrl = TextEditingController();
   final _ingresoCtrl = TextEditingController(text: '25000');
   final _saldoCtrl = TextEditingController(text: '5000');
   final _passCtrl = TextEditingController();
+
   String _sexo = 'MASCULINO';
   String _estadoCivil = 'SOLTERO';
   bool _obscure = true;
   bool _checkingRemote = false;
   String? _availabilityError;
+
+  // Catálogos reales INEGI / Zippopotam / ESCO / Clearbit
+  List<Map<String, String>> _estados = [];
+  String? _cveEstado;
+  String _estadoNombre = '';
+  List<Map<String, String>> _municipios = [];
+  String? _cveMunicipio;
+  String _municipioNombre = '';
+  List<String> _colonias = [];
+  String _selectedColonia = '';
+  bool _customColonia = false;
+  String? _cpInfo;
 
   static final _xssPattern = RegExp(
     r'<\s*/?\s*(script|iframe|svg|img|object|embed)|javascript:|vbscript:|data:text/html|\bon[a-z]{2,}\s*=|[<>]',
@@ -50,12 +61,189 @@ class _RegisterPageState extends State<RegisterPage> {
   static final _rfcRegex = RegExp(r'^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$');
 
   @override
+  void initState() {
+    super.initState();
+    _loadEstados();
+  }
+
+  Future<void> _loadEstados() async {
+    try {
+      final list = await context.read<AuthCubit>().fetchEstados();
+      if (mounted) setState(() => _estados = list);
+    } catch (_) {}
+  }
+
+  Future<void> _onCpChanged(String val) async {
+    final clean = val.trim();
+    if (!RegExp(r'^\d{5}$').hasMatch(clean)) {
+      if (_cpInfo != null) setState(() => _cpInfo = null);
+      return;
+    }
+    try {
+      final data = await context.read<AuthCubit>().lookupPostalCode(clean);
+      if (!mounted) return;
+      if (data['encontrado'] == true) {
+        final cols = List<String>.from((data['colonias'] as List?) ?? []);
+        final muns = List<Map<String, String>>.from(
+          ((data['municipios'] as List?) ?? []).map((e) => Map<String, String>.from(e as Map)),
+        );
+        final cve = data['cveEstado']?.toString() ?? '';
+        setState(() {
+          _estadoNombre = data['estado']?.toString() ?? '';
+          _cveEstado = cve.isNotEmpty ? cve : null;
+          _municipios = muns;
+          _cveMunicipio = null;
+          _municipioNombre = '';
+          _colonias = cols;
+          _selectedColonia = cols.isNotEmpty ? cols.first : '';
+          _customColonia = false;
+          _cpInfo = '✓ $_estadoNombre (${cols.length} colonias)';
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _onEstadoSelected(String? cve) async {
+    if (cve == null) return;
+    final found = _estados.firstWhere((e) => e['clave'] == cve, orElse: () => {});
+    setState(() {
+      _cveEstado = cve;
+      _estadoNombre = found['nombre'] ?? '';
+      _municipios = [];
+      _cveMunicipio = null;
+      _municipioNombre = '';
+    });
+    try {
+      final muns = await context.read<AuthCubit>().fetchMunicipios(cve);
+      if (mounted) setState(() => _municipios = muns);
+    } catch (_) {}
+  }
+
+  Future<void> _onMunicipioSelected(String? cveMun) async {
+    if (cveMun == null || _cveEstado == null) return;
+    final found = _municipios.firstWhere((m) => m['clave'] == cveMun, orElse: () => {});
+    setState(() {
+      _cveMunicipio = cveMun;
+      _municipioNombre = found['nombre'] ?? '';
+    });
+    try {
+      final cols = await context.read<AuthCubit>().fetchColonias(_cveEstado!, cveMun);
+      final merged = <String>{..._colonias, ...cols.map((c) => c['nombre'] ?? '').where((s) => s.isNotEmpty)}.toList();
+      if (mounted) {
+        setState(() {
+          _colonias = merged;
+          if (_selectedColonia.isEmpty && merged.isNotEmpty) {
+            _selectedColonia = merged.first;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openApiPicker({
+    required String title,
+    required TextEditingController targetCtrl,
+    required Future<List<Map<String, String>>> Function(String) loader,
+  }) async {
+    final searchCtrl = TextEditingController(text: targetCtrl.text);
+    List<Map<String, String>> items = [];
+    bool loading = true;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (loading && items.isEmpty) {
+              loader(searchCtrl.text.trim()).then((res) {
+                if (ctx.mounted) {
+                  setModalState(() {
+                    items = res;
+                    loading = false;
+                  });
+                }
+              }).catchError((_) {
+                if (ctx.mounted) setModalState(() => loading = false);
+              });
+            }
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+              child: SizedBox(
+                height: 420,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: searchCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'Buscar en catálogo oficial...',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.check_rounded),
+                          onPressed: () {
+                            targetCtrl.text = searchCtrl.text.trim();
+                            Navigator.of(ctx).pop();
+                          },
+                        ),
+                      ),
+                      onChanged: (q) async {
+                        setModalState(() => loading = true);
+                        try {
+                          final res = await loader(q.trim());
+                          if (ctx.mounted) {
+                            setModalState(() {
+                              items = res;
+                              loading = false;
+                            });
+                          }
+                        } catch (_) {
+                          if (ctx.mounted) setModalState(() => loading = false);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: loading
+                          ? const Center(child: CircularProgressIndicator())
+                          : ListView.builder(
+                              itemCount: items.length,
+                              itemBuilder: (_, i) {
+                                final item = items[i];
+                                final name = item['nombre'] ?? '';
+                                final domain = item['dominio'] ?? '';
+                                return ListTile(
+                                  title: Text(name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                                  subtitle: domain.isNotEmpty ? Text(domain, style: const TextStyle(fontSize: 11)) : null,
+                                  onTap: () {
+                                    targetCtrl.text = name;
+                                    Navigator.of(ctx).pop();
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
   void dispose() {
     for (final c in [
       _nombreCtrl, _paternoCtrl, _maternoCtrl, _fechaNacCtrl, _curpCtrl,
-      _rfcCtrl, _correoCtrl, _telCtrl, _calleCtrl, _numExtCtrl, _coloniaCtrl,
-      _municipioCtrl, _estadoCtrl, _cpCtrl, _ocupacionCtrl, _empresaCtrl,
-      _ingresoCtrl, _saldoCtrl, _passCtrl,
+      _rfcCtrl, _correoCtrl, _telCtrl, _cpCtrl, _calleCtrl, _numExtCtrl,
+      _coloniaCustomCtrl, _ocupacionCtrl, _empresaCtrl, _ingresoCtrl, _saldoCtrl, _passCtrl,
     ]) {
       c.dispose();
     }
@@ -106,14 +294,21 @@ class _RegisterPageState extends State<RegisterPage> {
         if (res['disponible'] != true) {
           setState(() {
             _availabilityError = res['mensaje']?.toString() ??
-                'El correo, CURP o RFC ya están registrados en el sistema.';
+                'El correo, CURP o RFC ya están registrados.';
           });
           return;
         }
       } catch (_) {
-        // Si no hay conexión temporalmente, permite avanzar y validará al enviar
       } finally {
         if (mounted) setState(() => _checkingRemote = false);
+      }
+    }
+
+    if (_step == 1) {
+      final colVal = _customColonia ? _coloniaCustomCtrl.text.trim() : _selectedColonia.trim();
+      if (_estadoNombre.isEmpty || _municipioNombre.isEmpty || colVal.length < 2) {
+        setState(() => _availabilityError = 'Selecciona Estado, Municipio y Colonia del catálogo.');
+        return;
       }
     }
 
@@ -123,6 +318,7 @@ class _RegisterPageState extends State<RegisterPage> {
     }
 
     if (!mounted) return;
+    final coloniaFinal = _customColonia ? _coloniaCustomCtrl.text.trim() : _selectedColonia.trim();
     context.read<AuthCubit>().register({
       'nombre': _nombreCtrl.text.trim(),
       'apellidoPaterno': _paternoCtrl.text.trim(),
@@ -138,9 +334,9 @@ class _RegisterPageState extends State<RegisterPage> {
       'domicilio': {
         'calle': _calleCtrl.text.trim(),
         'numeroExterior': _numExtCtrl.text.trim(),
-        'colonia': _coloniaCtrl.text.trim(),
-        'municipio': _municipioCtrl.text.trim(),
-        'estado': _estadoCtrl.text.trim(),
+        'colonia': coloniaFinal,
+        'municipio': _municipioNombre,
+        'estado': _estadoNombre,
         'codigoPostal': _cpCtrl.text.trim(),
         'pais': 'México',
       },
@@ -188,9 +384,8 @@ class _RegisterPageState extends State<RegisterPage> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
+                            color: const Color(0xFFF6F7FB),
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -208,9 +403,8 @@ class _RegisterPageState extends State<RegisterPage> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
+                            color: const Color(0xFFF6F7FB),
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
                           child: Column(
                             children: [
@@ -274,7 +468,7 @@ class _RegisterPageState extends State<RegisterPage> {
                       _step == 0
                           ? 'Paso 1 de 3 • Identidad y correo'
                           : _step == 1
-                              ? 'Paso 2 de 3 • Domicilio y actividad'
+                              ? 'Paso 2 de 3 • Domicilio y empleo (APIs reales)'
                               : 'Paso 3 de 3 • Contraseña segura',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
                     ),
@@ -284,8 +478,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFFECACA)),
+                          borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
                           _availabilityError!,
@@ -361,21 +554,16 @@ class _RegisterPageState extends State<RegisterPage> {
                                 ),
                               ],
                               if (_step == 1) ...[
-                                TextFormField(controller: _calleCtrl, maxLength: 150, decoration: const InputDecoration(labelText: 'Calle *', counterText: ''), validator: (v) => _validateText(v, 'Calle', 2, 150)),
-                                const SizedBox(height: 12),
-                                TextFormField(controller: _numExtCtrl, maxLength: 20, decoration: const InputDecoration(labelText: 'Número exterior *', counterText: ''), validator: (v) => _validateText(v, 'Número exterior', 1, 20)),
-                                const SizedBox(height: 12),
-                                TextFormField(controller: _coloniaCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Colonia *', counterText: ''), validator: (v) => _validateText(v, 'Colonia', 2, 100)),
-                                const SizedBox(height: 12),
-                                TextFormField(controller: _municipioCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Municipio / Alcaldía *', counterText: ''), validator: (v) => _validateText(v, 'Municipio', 2, 100)),
-                                const SizedBox(height: 12),
-                                TextFormField(controller: _estadoCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Estado *', counterText: ''), validator: (v) => _validateText(v, 'Estado', 2, 100)),
-                                const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _cpCtrl,
                                   maxLength: 5,
                                   keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(labelText: 'Código Postal (5 dígitos) *', counterText: ''),
+                                  onChanged: _onCpChanged,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Código Postal (5 dígitos) *',
+                                    hintText: 'Ej. 06600',
+                                    counterText: '',
+                                  ),
                                   validator: (v) {
                                     final clean = (v ?? '').trim();
                                     final n = int.tryParse(clean);
@@ -385,10 +573,89 @@ class _RegisterPageState extends State<RegisterPage> {
                                     return null;
                                   },
                                 ),
+                                if (_cpInfo != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(_cpInfo!, style: const TextStyle(fontSize: 11, color: Color(0xFF059669), fontWeight: FontWeight.w600)),
+                                ],
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _ocupacionCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Ocupación *', counterText: ''), validator: (v) => _validateText(v, 'Ocupación', 2, 100)),
+                                DropdownButtonFormField<String>(
+                                  initialValue: _cveEstado,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(labelText: 'Estado (INEGI) *'),
+                                  items: _estados
+                                      .map((e) => DropdownMenuItem(value: e['clave'], child: Text(e['nombre'] ?? '')))
+                                      .toList(),
+                                  onChanged: _onEstadoSelected,
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _empresaCtrl, maxLength: 100, decoration: const InputDecoration(labelText: 'Empresa *', counterText: ''), validator: (v) => _validateText(v, 'Empresa', 2, 100)),
+                                DropdownButtonFormField<String>(
+                                  initialValue: _cveMunicipio,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(labelText: 'Municipio / Alcaldía (INEGI) *'),
+                                  items: _municipios
+                                      .map((m) => DropdownMenuItem(value: m['clave'], child: Text(m['nombre'] ?? '')))
+                                      .toList(),
+                                  onChanged: _onMunicipioSelected,
+                                ),
+                                const SizedBox(height: 12),
+                                if (_colonias.isNotEmpty && !_customColonia)
+                                  DropdownButtonFormField<String>(
+                                    initialValue: _colonias.contains(_selectedColonia) ? _selectedColonia : null,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(labelText: 'Colonia *'),
+                                    items: [
+                                      ..._colonias.map((c) => DropdownMenuItem(value: c, child: Text(c))),
+                                      const DropdownMenuItem(value: '__OTHER__', child: Text('Otra colonia...')),
+                                    ],
+                                    onChanged: (v) {
+                                      if (v == '__OTHER__') {
+                                        setState(() => _customColonia = true);
+                                      } else if (v != null) {
+                                        setState(() => _selectedColonia = v);
+                                      }
+                                    },
+                                  )
+                                else
+                                  TextFormField(
+                                    controller: _coloniaCustomCtrl,
+                                    maxLength: 100,
+                                    decoration: const InputDecoration(labelText: 'Colonia *', counterText: ''),
+                                    validator: (v) => _validateText(v, 'Colonia', 2, 100),
+                                  ),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _calleCtrl, maxLength: 150, decoration: const InputDecoration(labelText: 'Calle *', counterText: ''), validator: (v) => _validateText(v, 'Calle', 2, 150)),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _numExtCtrl, maxLength: 20, decoration: const InputDecoration(labelText: 'Número exterior *', counterText: ''), validator: (v) => _validateText(v, 'Número exterior', 1, 20)),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                  controller: _ocupacionCtrl,
+                                  readOnly: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Ocupación (API ESCO) *',
+                                    suffixIcon: Icon(Icons.arrow_drop_down_rounded),
+                                  ),
+                                  validator: (v) => _validateText(v, 'Ocupación', 2, 100),
+                                  onTap: () => _openApiPicker(
+                                    title: 'Seleccionar Ocupación (ESCO)',
+                                    targetCtrl: _ocupacionCtrl,
+                                    loader: context.read<AuthCubit>().searchOcupaciones,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                  controller: _empresaCtrl,
+                                  readOnly: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Empresa (API Clearbit) *',
+                                    suffixIcon: Icon(Icons.arrow_drop_down_rounded),
+                                  ),
+                                  validator: (v) => _validateText(v, 'Empresa', 2, 100),
+                                  onTap: () => _openApiPicker(
+                                    title: 'Seleccionar Empresa (Clearbit)',
+                                    targetCtrl: _empresaCtrl,
+                                    loader: context.read<AuthCubit>().searchEmpresas,
+                                  ),
+                                ),
                                 const SizedBox(height: 12),
                                 TextFormField(controller: _ingresoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *')),
                                 const SizedBox(height: 12),
