@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -38,6 +39,15 @@ class _RegisterPageState extends State<RegisterPage> {
   bool _obscure = true;
   bool _checkingRemote = false;
   String? _availabilityError;
+
+  String _emailAvail = 'idle';
+  String _phoneAvail = 'idle';
+  String _curpAvail = 'idle';
+  String _rfcAvail = 'idle';
+  Timer? _emailTimer;
+  Timer? _phoneTimer;
+  Timer? _curpTimer;
+  Timer? _rfcTimer;
 
   // Catálogos reales INEGI / Zippopotam / ESCO / Clearbit
   List<Map<String, String>> _estados = [];
@@ -279,6 +289,10 @@ class _RegisterPageState extends State<RegisterPage> {
 
   @override
   void dispose() {
+    _emailTimer?.cancel();
+    _phoneTimer?.cancel();
+    _curpTimer?.cancel();
+    _rfcTimer?.cancel();
     for (final c in [
       _nombreCtrl, _paternoCtrl, _maternoCtrl, _fechaNacCtrl, _curpCtrl,
       _rfcCtrl, _correoCtrl, _telCtrl, _cpCtrl, _calleCtrl, _numExtCtrl,
@@ -287,6 +301,148 @@ class _RegisterPageState extends State<RegisterPage> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  void _setAvailState(String field, String status) {
+    setState(() {
+      switch (field) {
+        case 'correo':
+          _emailAvail = status;
+          break;
+        case 'telefonoMovil':
+          _phoneAvail = status;
+          break;
+        case 'curp':
+          _curpAvail = status;
+          break;
+        case 'rfc':
+          _rfcAvail = status;
+          break;
+      }
+    });
+  }
+
+  String _currentFieldValue(String field) {
+    switch (field) {
+      case 'correo':
+        return _correoCtrl.text.trim().toLowerCase();
+      case 'telefonoMovil':
+        return _telCtrl.text.trim();
+      case 'curp':
+        return _curpCtrl.text.trim().toUpperCase();
+      case 'rfc':
+        return _rfcCtrl.text.trim().toUpperCase();
+      default:
+        return '';
+    }
+  }
+
+  void _scheduleAvailabilityCheck({
+    required String field,
+    required String value,
+    required bool isValid,
+  }) {
+    Timer? getTimer() {
+      switch (field) {
+        case 'correo':
+          return _emailTimer;
+        case 'telefonoMovil':
+          return _phoneTimer;
+        case 'curp':
+          return _curpTimer;
+        case 'rfc':
+          return _rfcTimer;
+        default:
+          return null;
+      }
+    }
+
+    void setTimer(Timer? t) {
+      switch (field) {
+        case 'correo':
+          _emailTimer = t;
+          break;
+        case 'telefonoMovil':
+          _phoneTimer = t;
+          break;
+        case 'curp':
+          _curpTimer = t;
+          break;
+        case 'rfc':
+          _rfcTimer = t;
+          break;
+      }
+    }
+
+    getTimer()?.cancel();
+    if (!isValid) {
+      _setAvailState(field, 'idle');
+      return;
+    }
+
+    _setAvailState(field, 'checking');
+    final cubit = context.read<AuthCubit>();
+    setTimer(Timer(const Duration(milliseconds: 280), () async {
+      try {
+        final res = await cubit.checkAvailability(
+          correo: field == 'correo' ? value : null,
+          telefonoMovil: field == 'telefonoMovil' ? value : null,
+          curp: field == 'curp' ? value : null,
+          rfc: field == 'rfc' ? value : null,
+        );
+        if (!mounted || _currentFieldValue(field) != value) return;
+        final key = field == 'correo'
+            ? 'correoDisponible'
+            : field == 'telefonoMovil'
+                ? 'telefonoDisponible'
+                : field == 'curp'
+                    ? 'curpDisponible'
+                    : 'rfcDisponible';
+        final flag = res[key];
+        _setAvailState(field, flag == false ? 'taken' : (flag == true ? 'available' : 'idle'));
+      } catch (_) {
+        if (mounted && _currentFieldValue(field) == value) {
+          _setAvailState(field, 'idle');
+        }
+      }
+    }));
+  }
+
+  InputDecoration _availabilityDecoration(
+    String label,
+    String status,
+    String takenMsg, {
+    bool hideCounter = false,
+  }) {
+    Widget? suffix;
+    String? helper;
+    TextStyle? helperStyle;
+    String? err;
+
+    if (status == 'checking') {
+      suffix = const Padding(
+        padding: EdgeInsets.all(12),
+        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+      helper = 'Verificando disponibilidad...';
+      helperStyle = const TextStyle(color: Color(0xFF64748B), fontSize: 11);
+    } else if (status == 'available') {
+      suffix = const Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 20);
+      helper = 'Disponible';
+      helperStyle = const TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.w600);
+    } else if (status == 'taken') {
+      suffix = const Icon(Icons.error_rounded, color: Color(0xFFDC2626), size: 20);
+      err = takenMsg;
+    }
+
+    return InputDecoration(
+      labelText: label,
+      counterText: hideCounter ? '' : null,
+      suffixIcon: suffix,
+      helperText: helper,
+      helperStyle: helperStyle,
+      errorText: err,
+    );
   }
 
   String? _validateName(String? v, String label) {
@@ -322,25 +478,53 @@ class _RegisterPageState extends State<RegisterPage> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_step == 0) {
-      setState(() => _checkingRemote = true);
-      try {
-        final res = await context.read<AuthCubit>().checkAvailability(
-              correo: _correoCtrl.text.trim().toLowerCase(),
-              curp: _curpCtrl.text.trim().toUpperCase(),
-              rfc: _rfcCtrl.text.trim().toUpperCase(),
-              telefonoMovil: _telCtrl.text.trim(),
-            );
-        if (!mounted) return;
-        if (res['disponible'] != true) {
-          setState(() {
-            _availabilityError = res['mensaje']?.toString() ??
-                'El correo, teléfono móvil, CURP o RFC ya están registrados.';
-          });
-          return;
+      if (_emailAvail == 'checking' ||
+          _phoneAvail == 'checking' ||
+          _curpAvail == 'checking' ||
+          _rfcAvail == 'checking') {
+        setState(() {
+          _availabilityError = 'Espera un momento mientras verificamos disponibilidad en tiempo real.';
+        });
+        return;
+      }
+      if (_emailAvail == 'taken') {
+        setState(() => _availabilityError = 'Este correo electrónico ya se encuentra registrado.');
+        return;
+      }
+      if (_phoneAvail == 'taken') {
+        setState(() => _availabilityError = 'Este número de teléfono móvil ya está registrado en otra cuenta.');
+        return;
+      }
+      if (_curpAvail == 'taken' || _rfcAvail == 'taken') {
+        setState(() => _availabilityError = 'La CURP o el RFC ingresados ya están registrados.');
+        return;
+      }
+
+      if (_emailAvail == 'idle' || _phoneAvail == 'idle' || _curpAvail == 'idle' || _rfcAvail == 'idle') {
+        setState(() => _checkingRemote = true);
+        try {
+          final res = await context.read<AuthCubit>().checkAvailability(
+                correo: _correoCtrl.text.trim().toLowerCase(),
+                curp: _curpCtrl.text.trim().toUpperCase(),
+                rfc: _rfcCtrl.text.trim().toUpperCase(),
+                telefonoMovil: _telCtrl.text.trim(),
+              );
+          if (!mounted) return;
+          if (res['disponible'] != true) {
+            setState(() {
+              if (res['correoDisponible'] == false) _emailAvail = 'taken';
+              if (res['telefonoDisponible'] == false) _phoneAvail = 'taken';
+              if (res['curpDisponible'] == false) _curpAvail = 'taken';
+              if (res['rfcDisponible'] == false) _rfcAvail = 'taken';
+              _availabilityError = res['mensaje']?.toString() ??
+                  'El correo, teléfono móvil, CURP o RFC ya están registrados.';
+            });
+            return;
+          }
+        } catch (_) {
+        } finally {
+          if (mounted) setState(() => _checkingRemote = false);
         }
-      } catch (_) {
-      } finally {
-        if (mounted) setState(() => _checkingRemote = false);
       }
     }
 
@@ -546,7 +730,16 @@ class _RegisterPageState extends State<RegisterPage> {
                                 TextFormField(
                                   controller: _correoCtrl,
                                   keyboardType: TextInputType.emailAddress,
-                                  decoration: const InputDecoration(labelText: 'Correo electrónico *'),
+                                  decoration: _availabilityDecoration(
+                                    'Correo electrónico *',
+                                    _emailAvail,
+                                    'Este correo ya está registrado. Usa uno distinto.',
+                                  ),
+                                  onChanged: (v) {
+                                    final clean = v.trim().toLowerCase();
+                                    final valid = !_xssPattern.hasMatch(v) && _emailRegex.hasMatch(clean);
+                                    _scheduleAvailabilityCheck(field: 'correo', value: clean, isValid: valid);
+                                  },
                                   validator: (v) {
                                     final val = v?.trim() ?? '';
                                     if (_xssPattern.hasMatch(val)) return 'Caracteres XSS no permitidos';
@@ -560,14 +753,42 @@ class _RegisterPageState extends State<RegisterPage> {
                                 TextFormField(
                                   controller: _curpCtrl,
                                   maxLength: 18,
-                                  decoration: const InputDecoration(labelText: 'CURP (18 chars) *', counterText: ''),
+                                  textCapitalization: TextCapitalization.characters,
+                                  decoration: _availabilityDecoration(
+                                    'CURP (18 chars) *',
+                                    _curpAvail,
+                                    'Esta CURP ya pertenece a otro cliente.',
+                                    hideCounter: true,
+                                  ),
+                                  onChanged: (v) {
+                                    final clean = v.trim().toUpperCase();
+                                    _scheduleAvailabilityCheck(
+                                      field: 'curp',
+                                      value: clean,
+                                      isValid: _curpRegex.hasMatch(clean),
+                                    );
+                                  },
                                   validator: (v) => !_curpRegex.hasMatch((v ?? '').trim().toUpperCase()) ? 'CURP inválida' : null,
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _rfcCtrl,
                                   maxLength: 13,
-                                  decoration: const InputDecoration(labelText: 'RFC (12-13 chars) *', counterText: ''),
+                                  textCapitalization: TextCapitalization.characters,
+                                  decoration: _availabilityDecoration(
+                                    'RFC (12-13 chars) *',
+                                    _rfcAvail,
+                                    'Este RFC ya se encuentra registrado.',
+                                    hideCounter: true,
+                                  ),
+                                  onChanged: (v) {
+                                    final clean = v.trim().toUpperCase();
+                                    _scheduleAvailabilityCheck(
+                                      field: 'rfc',
+                                      value: clean,
+                                      isValid: _rfcRegex.hasMatch(clean),
+                                    );
+                                  },
                                   validator: (v) => !_rfcRegex.hasMatch((v ?? '').trim().toUpperCase()) ? 'RFC inválido' : null,
                                 ),
                                 const SizedBox(height: 12),
@@ -589,8 +810,29 @@ class _RegisterPageState extends State<RegisterPage> {
                                   controller: _telCtrl,
                                   maxLength: 10,
                                   keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(labelText: 'Teléfono móvil (10 dígitos) *', counterText: ''),
-                                  validator: (v) => !RegExp(r'^\d{10}$').hasMatch((v ?? '').trim()) ? '10 dígitos exactos' : null,
+                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                  decoration: _availabilityDecoration(
+                                    'Teléfono móvil (10 dígitos) *',
+                                    _phoneAvail,
+                                    'Este número de teléfono móvil ya está registrado en otra cuenta.',
+                                    hideCounter: true,
+                                  ),
+                                  onChanged: (v) {
+                                    final clean = v.trim();
+                                    final valid = RegExp(r'^\d{10}$').hasMatch(clean) &&
+                                        !RegExp(r'^(\d)\1{9}$').hasMatch(clean);
+                                    _scheduleAvailabilityCheck(
+                                      field: 'telefonoMovil',
+                                      value: clean,
+                                      isValid: valid,
+                                    );
+                                  },
+                                  validator: (v) {
+                                    final clean = (v ?? '').trim();
+                                    if (!RegExp(r'^\d{10}$').hasMatch(clean)) return '10 dígitos exactos';
+                                    if (RegExp(r'^(\d)\1{9}$').hasMatch(clean)) return 'Ingresa un número real';
+                                    return null;
+                                  },
                                 ),
                               ],
                               if (_step == 1) ...[

@@ -226,11 +226,19 @@ export const RegisterPage: React.FC = () => {
         const res = await apiClient.get('/auth/check-availability', {
           params: { telefonoMovil: form.telefonoMovil.trim() },
         });
-        if (!cancelled) setPhoneAvail(res.data.telefonoDisponible ? 'available' : 'taken');
+        if (!cancelled) {
+          if (res.data?.telefonoDisponible === false) {
+            setPhoneAvail('taken');
+          } else if (res.data?.telefonoDisponible === true) {
+            setPhoneAvail('available');
+          } else {
+            setPhoneAvail('idle');
+          }
+        }
       } catch {
         if (!cancelled) setPhoneAvail('idle');
       }
-    }, 360);
+    }, 200);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
