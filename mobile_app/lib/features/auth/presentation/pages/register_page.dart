@@ -12,6 +12,8 @@ class RegisterPage extends StatefulWidget {
 
 class _RegisterPageState extends State<RegisterPage> {
   final _formKey = GlobalKey<FormState>();
+  int _step = 0;
+
   final _nombreCtrl = TextEditingController();
   final _paternoCtrl = TextEditingController();
   final _maternoCtrl = TextEditingController();
@@ -33,6 +35,7 @@ class _RegisterPageState extends State<RegisterPage> {
   final _passCtrl = TextEditingController();
   String _sexo = 'MASCULINO';
   String _estadoCivil = 'SOLTERO';
+  bool _obscure = true;
 
   @override
   void dispose() {
@@ -47,8 +50,12 @@ class _RegisterPageState extends State<RegisterPage> {
     super.dispose();
   }
 
-  void _submit() {
+  void _nextOrSubmit() {
     if (!_formKey.currentState!.validate()) return;
+    if (_step < 2) {
+      setState(() => _step += 1);
+      return;
+    }
     context.read<AuthCubit>().register({
       'nombre': _nombreCtrl.text.trim(),
       'apellidoPaterno': _paternoCtrl.text.trim(),
@@ -81,12 +88,14 @@ class _RegisterPageState extends State<RegisterPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Crear Cuenta Nueva')),
+      appBar: AppBar(
+        title: const Text('Crear cuenta', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+      ),
       body: BlocConsumer<AuthCubit, AuthState>(
         listener: (context, state) {
           if (state is AuthError) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(state.message), backgroundColor: Colors.red.shade700),
+              SnackBar(content: Text(state.message), backgroundColor: const Color(0xFFDC2626)),
             );
           }
         },
@@ -97,28 +106,33 @@ class _RegisterPageState extends State<RegisterPage> {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Card(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.check_circle_rounded, size: 56, color: Color(0xFF10B981)),
+                        const Icon(Icons.check_circle_rounded, size: 54, color: Color(0xFF059669)),
                         const SizedBox(height: 12),
-                        const Text('Cuenta Creada Exitosamente', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 6),
-                        Text(res.nombreCompleto, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        const Text('Cuenta Creada Exitosamente', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(res.nombreCompleto, style: const TextStyle(color: Color(0xFF64748B))),
                         const SizedBox(height: 16),
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(14)),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('Correo: ${res.correo}'),
-                              Text('Cuenta: ${res.numCuenta}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              Text('Saldo inicial: \$${res.saldoDisponible.toStringAsFixed(2)} MXN'),
+                              Text('Correo: ${res.correo}', style: const TextStyle(fontSize: 13)),
+                              const SizedBox(height: 4),
+                              Text('Cuenta: ${res.numCuenta}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                              const SizedBox(height: 4),
+                              Text('Saldo inicial: \$${res.saldoDisponible.toStringAsFixed(2)} MXN', style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w700)),
                             ],
                           ),
                         ),
@@ -126,28 +140,24 @@ class _RegisterPageState extends State<RegisterPage> {
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(color: const Color(0xFFE0F2FE), borderRadius: BorderRadius.circular(14)),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
                           child: Column(
                             children: [
-                              const Text(
-                                'Vincula esta llave en Google Authenticator:',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                              ),
+                              const Text('Clave Base32 para Google Authenticator:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                               const SizedBox(height: 8),
-                              SelectableText(
-                                res.totpSecret,
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 2),
-                              ),
+                              SelectableText(res.totpSecret, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 2)),
                               const SizedBox(height: 8),
                               OutlinedButton.icon(
                                 onPressed: () {
                                   Clipboard.setData(ClipboardData(text: res.totpSecret));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Clave TOTP copiada al portapapeles')),
-                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Clave TOTP copiada')));
                                 },
                                 icon: const Icon(Icons.copy, size: 16),
-                                label: const Text('Copiar clave Base32'),
+                                label: const Text('Copiar clave'),
                               ),
                             ],
                           ),
@@ -169,71 +179,142 @@ class _RegisterPageState extends State<RegisterPage> {
           }
 
           final loading = state is AuthLoading;
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextFormField(controller: _nombreCtrl, decoration: const InputDecoration(labelText: 'Nombre *', border: OutlineInputBorder()), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _paternoCtrl, decoration: const InputDecoration(labelText: 'Apellido paterno *', border: OutlineInputBorder()), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _maternoCtrl, decoration: const InputDecoration(labelText: 'Apellido materno *', border: OutlineInputBorder()), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _fechaNacCtrl, decoration: const InputDecoration(labelText: 'Fecha nacimiento (AAAA-MM-DD) *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _curpCtrl, maxLength: 18, decoration: const InputDecoration(labelText: 'CURP (18 chars) *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _rfcCtrl, maxLength: 13, decoration: const InputDecoration(labelText: 'RFC (12-13 chars) *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _sexo,
-                    decoration: const InputDecoration(labelText: 'Sexo', border: OutlineInputBorder()),
-                    items: const [DropdownMenuItem(value: 'MASCULINO', child: Text('MASCULINO')), DropdownMenuItem(value: 'FEMENINO', child: Text('FEMENINO'))],
-                    onChanged: (v) => setState(() => _sexo = v ?? 'MASCULINO'),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _estadoCivil,
-                    decoration: const InputDecoration(labelText: 'Estado civil', border: OutlineInputBorder()),
-                    items: const [DropdownMenuItem(value: 'SOLTERO', child: Text('SOLTERO')), DropdownMenuItem(value: 'CASADO', child: Text('CASADO'))],
-                    onChanged: (v) => setState(() => _estadoCivil = v ?? 'SOLTERO'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _telCtrl, maxLength: 10, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Teléfono móvil (10 dígitos) *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _calleCtrl, decoration: const InputDecoration(labelText: 'Calle *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _numExtCtrl, decoration: const InputDecoration(labelText: 'Número exterior *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _coloniaCtrl, decoration: const InputDecoration(labelText: 'Colonia *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _municipioCtrl, decoration: const InputDecoration(labelText: 'Municipio / Alcaldía *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _estadoCtrl, decoration: const InputDecoration(labelText: 'Estado *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _cpCtrl, maxLength: 5, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Código Postal (5 dígitos) *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _ocupacionCtrl, decoration: const InputDecoration(labelText: 'Ocupación *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _empresaCtrl, decoration: const InputDecoration(labelText: 'Empresa *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _ingresoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _saldoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Saldo apertura cuenta (MXN)', border: OutlineInputBorder())),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _correoCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Correo electrónico *', border: OutlineInputBorder()), validator: (v) => (v == null || !v.contains('@')) ? 'Correo inválido' : null),
-                  const SizedBox(height: 12),
-                  TextFormField(controller: _passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Contraseña (Min 8 chars, Aa1@) *', border: OutlineInputBorder()), validator: (v) => (v == null || v.length < 8) ? 'Mínimo 8 caracteres' : null),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: loading ? null : _submit,
-                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 15)),
-                    child: loading ? const CircularProgressIndicator(color: Colors.white) : const Text('Crear Cuenta y Clave 2FA'),
-                  ),
-                ],
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        for (int i = 0; i < 3; i++)
+                          Expanded(
+                            child: Container(
+                              margin: EdgeInsets.only(right: i < 2 ? 8 : 0),
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: i <= _step ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _step == 0
+                          ? 'Paso 1 de 3 • Identidad personal'
+                          : _step == 1
+                              ? 'Paso 2 de 3 • Domicilio y actividad'
+                              : 'Paso 3 de 3 • Credenciales de acceso',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 14),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_step == 0) ...[
+                                TextFormField(controller: _nombreCtrl, decoration: const InputDecoration(labelText: 'Nombre *'), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _paternoCtrl, decoration: const InputDecoration(labelText: 'Apellido paterno *'), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _maternoCtrl, decoration: const InputDecoration(labelText: 'Apellido materno *'), validator: (v) => (v == null || v.trim().length < 2) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _fechaNacCtrl, decoration: const InputDecoration(labelText: 'Fecha nacimiento (AAAA-MM-DD) *')),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _curpCtrl, maxLength: 18, decoration: const InputDecoration(labelText: 'CURP (18 caracteres) *', counterText: ''), validator: (v) => (v == null || v.trim().length != 18) ? 'CURP de 18 caracteres' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _rfcCtrl, maxLength: 13, decoration: const InputDecoration(labelText: 'RFC (12-13 caracteres) *', counterText: ''), validator: (v) => (v == null || v.trim().length < 12) ? 'RFC válido requerido' : null),
+                                const SizedBox(height: 12),
+                                DropdownButtonFormField<String>(
+                                  initialValue: _sexo,
+                                  decoration: const InputDecoration(labelText: 'Sexo'),
+                                  items: const [DropdownMenuItem(value: 'MASCULINO', child: Text('MASCULINO')), DropdownMenuItem(value: 'FEMENINO', child: Text('FEMENINO'))],
+                                  onChanged: (v) => setState(() => _sexo = v ?? 'MASCULINO'),
+                                ),
+                                const SizedBox(height: 12),
+                                DropdownButtonFormField<String>(
+                                  initialValue: _estadoCivil,
+                                  decoration: const InputDecoration(labelText: 'Estado civil'),
+                                  items: const [DropdownMenuItem(value: 'SOLTERO', child: Text('SOLTERO')), DropdownMenuItem(value: 'CASADO', child: Text('CASADO'))],
+                                  onChanged: (v) => setState(() => _estadoCivil = v ?? 'SOLTERO'),
+                                ),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _telCtrl, maxLength: 10, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Teléfono móvil (10 dígitos) *', counterText: ''), validator: (v) => (v == null || v.trim().length != 10) ? '10 dígitos exactos' : null),
+                              ],
+                              if (_step == 1) ...[
+                                TextFormField(controller: _calleCtrl, decoration: const InputDecoration(labelText: 'Calle *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _numExtCtrl, decoration: const InputDecoration(labelText: 'Número exterior *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _coloniaCtrl, decoration: const InputDecoration(labelText: 'Colonia *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _municipioCtrl, decoration: const InputDecoration(labelText: 'Municipio / Alcaldía *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _estadoCtrl, decoration: const InputDecoration(labelText: 'Estado *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _cpCtrl, maxLength: 5, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Código Postal (5 dígitos) *', counterText: ''), validator: (v) => (v == null || v.trim().length != 5) ? '5 dígitos' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _ocupacionCtrl, decoration: const InputDecoration(labelText: 'Ocupación *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _empresaCtrl, decoration: const InputDecoration(labelText: 'Empresa *'), validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _ingresoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *')),
+                                const SizedBox(height: 12),
+                                TextFormField(controller: _saldoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Saldo apertura cuenta (MXN)')),
+                              ],
+                              if (_step == 2) ...[
+                                TextFormField(controller: _correoCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Correo electrónico *'), validator: (v) => (v == null || !v.contains('@')) ? 'Correo inválido' : null),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                  controller: _passCtrl,
+                                  obscureText: _obscure,
+                                  decoration: InputDecoration(
+                                    labelText: 'Contraseña (Min 8 chars, Aa1@) *',
+                                    suffixIcon: IconButton(
+                                      icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                                      onPressed: () => setState(() => _obscure = !_obscure),
+                                    ),
+                                  ),
+                                  validator: (v) => (v == null || v.length < 8) ? 'Mínimo 8 caracteres' : null,
+                                ),
+                              ],
+                              const SizedBox(height: 20),
+                              Row(
+                                children: [
+                                  if (_step > 0) ...[
+                                    Expanded(
+                                      child: OutlinedButton(
+                                        onPressed: loading ? null : () => setState(() => _step -= 1),
+                                        child: const Text('Anterior'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                  ],
+                                  Expanded(
+                                    child: FilledButton(
+                                      onPressed: loading ? null : _nextOrSubmit,
+                                      child: loading
+                                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                          : Text(_step < 2 ? 'Siguiente' : 'Crear Cuenta'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           );

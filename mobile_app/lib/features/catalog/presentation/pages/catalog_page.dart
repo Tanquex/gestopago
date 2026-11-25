@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
@@ -28,15 +29,23 @@ class CatalogPage extends StatefulWidget {
 class _CatalogPageState extends State<CatalogPage> {
   final _searchCtrl = TextEditingController();
   final _currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
+  Timer? _debounce;
 
   static const _categories = <Map<String, dynamic>>[
     {'id': -1, 'label': 'Todos'},
     {'id': 2, 'label': 'Telcel'},
     {'id': 1, 'label': 'Movistar'},
     {'id': 3, 'label': 'AT&T'},
+    {'id': 4, 'label': 'Unefon'},
+    {'id': 12, 'label': 'Virgin'},
     {'id': 5, 'label': 'Servicios'},
-    {'id': 10, 'label': 'Prepago'},
+    {'id': 15, 'label': 'Agua'},
     {'id': 11, 'label': 'Entretenimiento'},
+    {'id': 10, 'label': 'Prepago'},
+    {'id': 19, 'label': 'Internet'},
+    {'id': 18, 'label': 'Autopistas'},
+    {'id': 8, 'label': 'Financieros'},
+    {'id': 7, 'label': 'Gobierno'},
   ];
 
   @override
@@ -47,8 +56,18 @@ class _CatalogPageState extends State<CatalogPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) {
+        context.read<CatalogCubit>().loadProducts(page: 0, search: value);
+      }
+    });
   }
 
   void _openProductCheckout(Product product) {
@@ -79,29 +98,26 @@ class _CatalogPageState extends State<CatalogPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
           child: TextField(
             controller: _searchCtrl,
+            onChanged: _onSearchChanged,
             decoration: InputDecoration(
-              hintText: 'Buscar servicio o producto (Telcel, CFE, Netflix...)',
-              prefixIcon: const Icon(Icons.search),
+              hintText: 'Buscar Telcel, CFE, Telmex, Netflix...',
+              prefixIcon: const Icon(Icons.search, size: 20),
               suffixIcon: IconButton(
-                icon: const Icon(Icons.clear),
+                icon: const Icon(Icons.clear, size: 18),
                 onPressed: () {
                   _searchCtrl.clear();
                   context.read<CatalogCubit>().loadProducts(page: 0, search: '');
                 },
               ),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-              filled: true,
-              fillColor: Colors.grey.shade50,
+              fillColor: Colors.white,
             ),
-            onSubmitted: (value) => context.read<CatalogCubit>().loadProducts(page: 0, search: value),
           ),
         ),
-        // Desplazamiento horizontal obligatorio para categorías
         SizedBox(
-          height: 46,
+          height: 44,
           child: BlocBuilder<CatalogCubit, CatalogState>(
             builder: (context, state) {
               final selectedId = state is CatalogLoaded ? (state.selectedCategoryId ?? -1) : -1;
@@ -116,6 +132,19 @@ class _CatalogPageState extends State<CatalogPage> {
                   return ChoiceChip(
                     label: Text(cat['label'] as String),
                     selected: isSelected,
+                    selectedColor: const Color(0xFF0F172A),
+                    backgroundColor: Colors.white,
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isSelected ? Colors.white : const Color(0xFF475569),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+                      ),
+                    ),
                     onSelected: (_) {
                       context.read<CatalogCubit>().loadProducts(
                             page: 0,
@@ -128,7 +157,7 @@ class _CatalogPageState extends State<CatalogPage> {
             },
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Expanded(
           child: BlocBuilder<CatalogCubit, CatalogState>(
             builder: (context, state) {
@@ -142,8 +171,8 @@ class _CatalogPageState extends State<CatalogPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.cloud_off_rounded, size: 48, color: Colors.redAccent),
-                        const SizedBox(height: 12),
+                        const Icon(Icons.cloud_off_rounded, size: 44, color: Color(0xFFEF4444)),
+                        const SizedBox(height: 10),
                         Text(state.message, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
                         FilledButton(
@@ -164,25 +193,28 @@ class _CatalogPageState extends State<CatalogPage> {
                     Expanded(
                       child: LayoutBuilder(
                         builder: (context, constraints) {
-                          final crossAxisCount = constraints.maxWidth > 720
+                          final crossAxisCount = constraints.maxWidth > 760
                               ? 3
-                              : (constraints.maxWidth > 460 ? 2 : 1);
+                              : (constraints.maxWidth > 480 ? 2 : 1);
                           return RefreshIndicator(
                             onRefresh: () => context.read<CatalogCubit>().loadProducts(forceRefresh: true),
                             child: GridView.builder(
-                              padding: const EdgeInsets.all(16),
+                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
                               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: crossAxisCount,
-                                mainAxisSpacing: 12,
-                                crossAxisSpacing: 12,
-                                childAspectRatio: crossAxisCount == 1 ? 2.6 : 1.35,
+                                mainAxisSpacing: 10,
+                                crossAxisSpacing: 10,
+                                childAspectRatio: crossAxisCount == 1 ? 3.2 : 1.7,
                               ),
                               itemCount: state.products.length,
                               itemBuilder: (context, index) {
                                 final item = state.products[index];
+                                final priceText = item.isServicePayment
+                                    ? 'Pago de recibo'
+                                    : (item.precio > 0 ? _currency.format(item.precio) : 'Importe variable');
                                 return _ProductCard(
                                   product: item,
-                                  priceFormatted: item.precio > 0 ? _currency.format(item.precio) : 'Variable',
+                                  priceFormatted: priceText,
                                   onTap: () => _openProductCheckout(item),
                                 );
                               },
@@ -193,7 +225,7 @@ class _CatalogPageState extends State<CatalogPage> {
                     ),
                     if (state.totalPages > 1)
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -203,7 +235,10 @@ class _CatalogPageState extends State<CatalogPage> {
                                   : null,
                               icon: const Icon(Icons.chevron_left),
                             ),
-                            Text('Página ${state.page + 1} de ${state.totalPages}'),
+                            Text(
+                              'Página ${state.page + 1} de ${state.totalPages}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
                             IconButton(
                               onPressed: state.page + 1 < state.totalPages
                                   ? () => context.read<CatalogCubit>().loadProducts(page: state.page + 1)
@@ -238,30 +273,44 @@ class _ProductCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final monogram = product.servicio.trim().isNotEmpty
+        ? product.servicio.trim().substring(0, product.servicio.trim().length >= 2 ? 2 : 1).toUpperCase()
+        : 'GP';
+
     return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 56,
-                  height: 56,
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
                   color: const Color(0xFFF1F5F9),
-                  child: product.logoUrl != null
-                      ? Image.network(
-                          product.logoUrl!,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => const Icon(Icons.shopping_bag_outlined, color: Color(0xFF0284C7)),
-                        )
-                      : const Icon(Icons.shopping_bag_outlined, color: Color(0xFF0284C7)),
+                  borderRadius: BorderRadius.circular(12),
                 ),
+                alignment: Alignment.center,
+                child: product.logoUrl != null
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.network(
+                          product.logoUrl!,
+                          width: 38,
+                          height: 38,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Text(
+                            monogram,
+                            style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                          ),
+                        ),
+                      )
+                    : Text(
+                        monogram,
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                      ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -271,30 +320,30 @@ class _ProductCard extends StatelessWidget {
                   children: [
                     Text(
                       product.producto,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: Color(0xFF0F172A)),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       '${product.servicio} • ${product.categoria}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                      style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     Text(
                       priceFormatted,
                       style: const TextStyle(
-                        color: Color(0xFF0284C7),
+                        color: Color(0xFF059669),
                         fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                        fontSize: 13,
                       ),
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Colors.grey),
+              const Icon(Icons.chevron_right_rounded, size: 20, color: Color(0xFF94A3B8)),
             ],
           ),
         ),

@@ -42,7 +42,7 @@ class _LoginPageState extends State<LoginPage> {
     final email = _emailCtrl.text.trim();
     if (email.isEmpty || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ingresa tu correo antes de usar Face ID.')),
+        const SnackBar(content: Text('Ingresa tu correo electrónico antes de validar con Face ID.')),
       );
       return;
     }
@@ -71,13 +71,7 @@ class _LoginPageState extends State<LoginPage> {
               barrierDismissible: false,
               builder: (ctx) => AlertDialog(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                title: const Row(
-                  children: [
-                    Icon(Icons.devices_other_rounded, color: Colors.orange),
-                    SizedBox(width: 10),
-                    Expanded(child: Text('Sesión Activa Detectada')),
-                  ],
-                ),
+                title: const Text('Sesión Activa Detectada', style: TextStyle(fontWeight: FontWeight.w800)),
                 content: Text(
                   '${state.message}\n\nDispositivo activo: ${state.activeDevice}\n\n¿Deseas cerrar la sesión anterior y continuar aquí?',
                 ),
@@ -86,7 +80,7 @@ class _LoginPageState extends State<LoginPage> {
                     onPressed: () => Navigator.of(ctx).pop(),
                     child: const Text('Cancelar'),
                   ),
-                  FilledButton.icon(
+                  FilledButton(
                     onPressed: () {
                       Navigator.of(ctx).pop();
                       context.read<AuthCubit>().login(
@@ -96,182 +90,166 @@ class _LoginPageState extends State<LoginPage> {
                             deviceInfo: 'Flutter Mobile App',
                           );
                     },
-                    icon: const Icon(Icons.logout_rounded),
-                    label: const Text('Cerrar sesión anterior'),
+                    child: const Text('Cerrar anterior y entrar'),
                   ),
                 ],
               ),
             );
           } else if (state is AuthError) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(state.message), backgroundColor: Colors.red.shade700),
+              SnackBar(content: Text(state.message), backgroundColor: const Color(0xFFDC2626)),
             );
           }
         },
-        child: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF0284C7)],
-            ),
-          ),
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Card(
-                    elevation: 16,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Form(
-                        key: _formKey,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.shield_rounded, color: Color(0xFF34D399), size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            BlocBuilder<AuthCubit, AuthState>(
-                              builder: (context, state) {
-                                if (state is AuthUnauthenticated && state.notice != null) {
-                                  return Container(
-                                    margin: const EdgeInsets.only(bottom: 16),
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: Colors.red.shade50,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: Colors.red.shade200),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.security_update_warning, color: Colors.red.shade700),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            state.notice!,
-                                            style: TextStyle(color: Colors.red.shade900, fontSize: 13),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }
-                                return const SizedBox.shrink();
-                              },
-                            ),
-                            const CircleAvatar(
-                              radius: 30,
-                              backgroundColor: Color(0xFFE0F2FE),
-                              child: Icon(Icons.shield_rounded, size: 32, color: Color(0xFF0284C7)),
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'GestoPago Digital',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Acceso seguro Keycloak RS256 + AES + 2FA',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
-                            ),
-                            const SizedBox(height: 24),
-                            TextFormField(
-                              controller: _emailCtrl,
-                              keyboardType: TextInputType.emailAddress,
-                              decoration: const InputDecoration(
-                                labelText: 'Correo electrónico',
-                                prefixIcon: Icon(Icons.email_outlined),
-                                border: OutlineInputBorder(),
-                              ),
-                              validator: (v) =>
-                                  (v == null || !v.contains('@')) ? 'Ingresa un correo válido' : null,
-                            ),
-                            const SizedBox(height: 16),
-                            TextFormField(
-                              controller: _passCtrl,
-                              obscureText: _obscure,
-                              decoration: InputDecoration(
-                                labelText: 'Contraseña',
-                                prefixIcon: const Icon(Icons.lock_outline),
-                                border: const OutlineInputBorder(),
-                                suffixIcon: IconButton(
-                                  icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
-                                  onPressed: () => setState(() => _obscure = !_obscure),
-                                ),
-                              ),
-                              validator: (v) =>
-                                  (v == null || v.length < 6) ? 'Contraseña requerida' : null,
-                            ),
-                            const SizedBox(height: 20),
-                            BlocBuilder<AuthCubit, AuthState>(
-                              builder: (context, state) {
-                                final loading = state is AuthLoading;
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    FilledButton(
-                                      onPressed: loading ? null : () => _submit(),
-                                      style: FilledButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(vertical: 15),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(14),
-                                        ),
-                                      ),
-                                      child: loading
-                                          ? const SizedBox(
-                                              width: 20,
-                                              height: 20,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : const Text('Continuar', style: TextStyle(fontSize: 16)),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    OutlinedButton.icon(
-                                      onPressed: loading ? null : _loginWithFaceId,
-                                      icon: const Icon(Icons.face_retouching_natural),
-                                      label: const Text('Ingresar con Face ID'),
-                                      style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(vertical: 14),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(14),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        TextButton(
-                                          onPressed: loading
-                                              ? null
-                                              : () => Navigator.of(context).push(
-                                                    MaterialPageRoute(builder: (_) => const RegisterPage()),
-                                                  ),
-                                          child: const Text('Crear cuenta nueva'),
-                                        ),
-                                        TextButton(
-                                          onPressed: loading
-                                              ? null
-                                              : () => Navigator.of(context).push(
-                                                    MaterialPageRoute(builder: (_) => const RecoverAccessPage()),
-                                                  ),
-                                          child: const Text('Recuperar acceso'),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
+                            Text('GestoPago', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                            Text('Banca y Servicios Digitales', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                           ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              BlocBuilder<AuthCubit, AuthState>(
+                                builder: (context, state) {
+                                  if (state is AuthUnauthenticated && state.notice != null) {
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 16),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFEF2F2),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: const Color(0xFFFECACA)),
+                                      ),
+                                      child: Text(
+                                        state.notice!,
+                                        style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12),
+                                      ),
+                                    );
+                                  }
+                                  return const SizedBox.shrink();
+                                },
+                              ),
+                              const Text(
+                                'Bienvenido de nuevo',
+                                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Inicia sesión con tu cuenta única web/móvil.',
+                                style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                              ),
+                              const SizedBox(height: 22),
+                              TextFormField(
+                                controller: _emailCtrl,
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: const InputDecoration(
+                                  labelText: 'Correo electrónico',
+                                  prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
+                                ),
+                                validator: (v) =>
+                                    (v == null || !v.contains('@')) ? 'Ingresa un correo válido' : null,
+                              ),
+                              const SizedBox(height: 14),
+                              TextFormField(
+                                controller: _passCtrl,
+                                obscureText: _obscure,
+                                decoration: InputDecoration(
+                                  labelText: 'Contraseña',
+                                  prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                                  suffixIcon: IconButton(
+                                    icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                                    onPressed: () => setState(() => _obscure = !_obscure),
+                                  ),
+                                ),
+                                validator: (v) =>
+                                    (v == null || v.length < 6) ? 'Contraseña requerida' : null,
+                              ),
+                              const SizedBox(height: 20),
+                              BlocBuilder<AuthCubit, AuthState>(
+                                builder: (context, state) {
+                                  final loading = state is AuthLoading;
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      FilledButton(
+                                        onPressed: loading ? null : () => _submit(),
+                                        child: loading
+                                            ? const SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                              )
+                                            : const Text('Continuar'),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      OutlinedButton.icon(
+                                        onPressed: loading ? null : _loginWithFaceId,
+                                        icon: const Icon(Icons.face_retouching_natural, size: 20),
+                                        label: const Text('Entrar con Face ID'),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          TextButton(
+                                            onPressed: loading
+                                                ? null
+                                                : () => Navigator.of(context).push(
+                                                      MaterialPageRoute(builder: (_) => const RegisterPage()),
+                                                    ),
+                                            child: const Text('Crear cuenta', style: TextStyle(fontWeight: FontWeight.w700)),
+                                          ),
+                                          TextButton(
+                                            onPressed: loading
+                                                ? null
+                                                : () => Navigator.of(context).push(
+                                                      MaterialPageRoute(builder: (_) => const RecoverAccessPage()),
+                                                    ),
+                                            child: const Text('Recuperar acceso'),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),

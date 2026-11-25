@@ -442,7 +442,13 @@ public class PagoServicioService {
                 .orElseThrow(() -> new ValidacionNegocioException("El producto " + request.getIdProducto()
                         + " no pertenece al servicio " + request.getIdServicio() + " o no existe en el catálogo."));
 
-        if (producto.getPrecio() != null && producto.getPrecio() > 0.0) {
+        if (request.getPrecio() == null || request.getPrecio().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ValidacionNegocioException("El monto de la operación debe ser mayor a cero.");
+        }
+
+        // En PuntoRed, tipoFront == 2 (pago de servicios) expone la comisión en "precio" y el monto del recibo es variable.
+        boolean esPagoServicio = Integer.valueOf(2).equals(producto.getTipoFront());
+        if (!esPagoServicio && producto.getPrecio() != null && producto.getPrecio() > 0.0) {
             BigDecimal precioCatalogo = BigDecimal.valueOf(producto.getPrecio());
             if (precioCatalogo.compareTo(request.getPrecio()) != 0) {
                 throw new ValidacionNegocioException("El monto solicitado no coincide con el precio del producto en el catálogo.");

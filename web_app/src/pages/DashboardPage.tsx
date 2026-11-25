@@ -1,14 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
-  CreditCard,
+  Copy,
+  Eye,
+  EyeOff,
+  Lock,
   LogOut,
   RefreshCw,
   ScanFace,
   Search,
+  Shield,
+  ShieldCheck,
   ShoppingBag,
+  X,
 } from 'lucide-react';
 import { apiClient, sessionStorageUtil } from '../core/api/apiClient';
 import { encryptWithAntiReplay, sanitizeInput } from '../core/security/inCodeCrypto';
@@ -20,9 +28,17 @@ const CATEGORIES = [
   { id: 2, label: 'Telcel' },
   { id: 1, label: 'Movistar' },
   { id: 3, label: 'AT&T' },
+  { id: 4, label: 'Unefon' },
+  { id: 12, label: 'Virgin' },
   { id: 5, label: 'Servicios' },
-  { id: 10, label: 'Prepago' },
+  { id: 15, label: 'Agua' },
   { id: 11, label: 'Entretenimiento' },
+  { id: 10, label: 'Prepago' },
+  { id: 19, label: 'Internet' },
+  { id: 18, label: 'Autopistas' },
+  { id: 8, label: 'Financieros' },
+  { id: 7, label: 'Gobierno' },
+  { id: 13, label: 'Otras recargas' },
 ];
 
 export const DashboardPage: React.FC = () => {
@@ -30,14 +46,20 @@ export const DashboardPage: React.FC = () => {
   const [session, setSession] = useState<UserSession | null>(() =>
     sessionStorageUtil.getUser<UserSession>(),
   );
-  const [tab, setTab] = useState<'catalog' | 'history'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'history' | 'security'>('catalog');
+  const [hideBalance, setHideBalance] = useState(false);
+  const [copiedAccount, setCopiedAccount] = useState(false);
 
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [catPage, setCatPage] = useState(0);
   const [catTotalPages, setCatTotalPages] = useState(1);
+  const [catTotalElements, setCatTotalElements] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
 
   const [history, setHistory] = useState<PaymentResult[]>([]);
   const [histPage, setHistPage] = useState(0);
@@ -47,7 +69,9 @@ export const DashboardPage: React.FC = () => {
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [detailTx, setDetailTx] = useState<PaymentResult | null>(null);
   const [referencia, setReferencia] = useState('');
+  const [monto, setMonto] = useState('');
   const [pin, setPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const purchaseLockRef = useRef(false);
   const [purchaseOutcome, setPurchaseOutcome] = useState<{
@@ -61,6 +85,11 @@ export const DashboardPage: React.FC = () => {
 
   const formatMoney = (val: number) =>
     new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(val);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
   const loadSessionStatus = useCallback(async () => {
     try {
@@ -76,7 +105,7 @@ export const DashboardPage: React.FC = () => {
         return updated;
       });
     } catch {
-      // Manejado por el interceptor en caso de 401 SESSION_REVOKED
+      // Manejado por interceptor si la sesión fue revocada
     }
   }, []);
 
@@ -86,18 +115,19 @@ export const DashboardPage: React.FC = () => {
       try {
         const res = await apiClient.post('/api/v1/catalogo/productos/paginado', {
           idCatTipoServicio: selectedCategory,
-          buscar: sanitizeInput(search) || undefined,
+          buscar: sanitizeInput(debouncedSearch) || undefined,
           pagina: page,
           tamanoPagina: 12,
         });
         setProducts(res.data.content || []);
         setCatPage(res.data.number || 0);
         setCatTotalPages(Math.max(1, res.data.totalPages || 1));
+        setCatTotalElements(Number(res.data.totalElements || 0));
       } finally {
         setCatalogLoading(false);
       }
     },
-    [selectedCategory, search],
+    [selectedCategory, debouncedSearch],
   );
 
   const loadHistory = useCallback(
@@ -125,8 +155,11 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadSessionStatus();
+  }, [loadSessionStatus]);
+
+  useEffect(() => {
     loadCatalog(0);
-  }, [loadSessionStatus, loadCatalog]);
+  }, [loadCatalog]);
 
   useEffect(() => {
     if (tab === 'history') {
@@ -143,28 +176,65 @@ export const DashboardPage: React.FC = () => {
     }
   };
 
+  const copyAccount = async () => {
+    if (!session?.numCuenta) return;
+    await navigator.clipboard?.writeText(session.numCuenta);
+    setCopiedAccount(true);
+    setTimeout(() => setCopiedAccount(false), 1600);
+  };
+
+  const openCheckout = (prod: ProductItem) => {
+    setSelectedProduct(prod);
+    const isPin = prod.idCatTipoServicio === 10 || prod.idCatTipoServicio === 11;
+    setReferencia(isPin ? '5512345678' : '');
+    setMonto(prod.tipoFront === 2 || prod.precio <= 0 ? '100.00' : String(prod.precio));
+    setPin('');
+    setShowPin(false);
+    setPurchaseOutcome(null);
+  };
+
   const executePurchase = async (faceIdProof?: string) => {
     if (!selectedProduct || !session || purchaseLockRef.current || purchaseBusy) {
       return;
     }
+    const cleanRef = sanitizeInput(referencia).trim();
+    const numericAmount =
+      selectedProduct.tipoFront === 2 || selectedProduct.precio <= 0
+        ? Number(monto)
+        : selectedProduct.precio;
+
+    if (!cleanRef) {
+      setPurchaseOutcome({ type: 'error', message: 'Ingresa el número o referencia de pago.' });
+      return;
+    }
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setPurchaseOutcome({ type: 'error', message: 'El monto debe ser mayor a $0.00 MXN.' });
+      return;
+    }
+    if (!faceIdProof && !pin.trim()) {
+      setPurchaseOutcome({
+        type: 'error',
+        message: 'Ingresa tu contraseña de autorización o usa Face ID.',
+      });
+      return;
+    }
+
     purchaseLockRef.current = true;
     setPurchaseBusy(true);
     setPurchaseOutcome(null);
 
     const randomString = `GP-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
     const bandera = selectedProduct.tipoFront === 2 ? 'CON_REFERENCIA' : 'SIN_REFERENCIA';
-    const cleanRef = sanitizeInput(referencia);
-    const precio = selectedProduct.precio > 0 ? selectedProduct.precio : 100;
 
     try {
       const encryptedPayload = encryptWithAntiReplay({
         numCuenta: session.numCuenta,
         idServicio: selectedProduct.idServicio,
         idProducto: selectedProduct.idProducto,
-        precio,
+        precio: numericAmount,
         telefonoReferencia: cleanRef,
         bandera,
-        ...(faceIdProof ? { faceIdProof } : { pin }),
+        ...(faceIdProof ? { faceIdProof } : { pin: pin.trim() }),
         randomString,
       });
 
@@ -172,7 +242,7 @@ export const DashboardPage: React.FC = () => {
         numCuenta: session.numCuenta,
         idServicio: selectedProduct.idServicio,
         idProducto: selectedProduct.idProducto,
-        precio,
+        precio: numericAmount,
         telefonoReferencia: cleanRef,
         bandera,
         randomString,
@@ -183,7 +253,7 @@ export const DashboardPage: React.FC = () => {
       if (tx.estatus === 'EXITOSA') {
         setPurchaseOutcome({
           type: 'success',
-          message: 'Compra procesada y confirmada por GestoPago.',
+          message: 'Operación confirmada exitosamente.',
           detail: tx,
         });
         setSession((prev) => {
@@ -210,13 +280,12 @@ export const DashboardPage: React.FC = () => {
       if (axiosErr?.code === 'ECONNABORTED' || axiosErr?.response?.status === 504) {
         setPurchaseOutcome({
           type: 'uncertain',
-          message:
-            'Tiempo de espera agotado (504). No se reintentará el cobro sin conciliar primero el estado real.',
+          message: 'Tiempo de espera agotado (504). Usa conciliación confirmTx antes de reintentar.',
         });
       } else {
         setPurchaseOutcome({
           type: 'error',
-          message: String(axiosErr?.response?.data?.mensaje || 'Error al procesar la compra.'),
+          message: String(axiosErr?.response?.data?.mensaje || 'No se pudo procesar la operación.'),
         });
       }
     } finally {
@@ -232,7 +301,7 @@ export const DashboardPage: React.FC = () => {
       const tx = res.data;
       setPurchaseOutcome({
         type: tx.estatus === 'EXITOSA' ? 'success' : 'error',
-        message: tx.mensajeProveedor || `Resultado de conciliación: ${tx.estatus}`,
+        message: tx.mensajeProveedor || `Resultado: ${tx.estatus}`,
         detail: tx,
       });
       loadSessionStatus();
@@ -251,288 +320,568 @@ export const DashboardPage: React.FC = () => {
       sessionStorageUtil.setSession(updated.token, updated);
       return updated;
     });
+    setSyncMsg('Face ID 128-D registrado y vinculado a tu perfil.');
   };
 
+  const handleManualSync = async () => {
+    setSyncBusy(true);
+    setSyncMsg(null);
+    try {
+      const res = await apiClient.post('/api/v1/catalogo/sincronizar');
+      const count = Array.isArray(res.data) ? res.data.length : 0;
+      setSyncMsg(
+        count > 0
+          ? `Sincronización completada: ${count} productos actualizados desde GestoPago.`
+          : 'GestoPago respondió Origen Valido (límite diario o IP). Se conservan los productos existentes en MongoDB.',
+      );
+      loadCatalog(0);
+    } catch {
+      setSyncMsg('No fue posible consultar GestoPago en este momento; catálogo local conservado.');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const navItems = [
+    { id: 'catalog' as const, label: 'Catálogo', icon: ShoppingBag },
+    { id: 'history' as const, label: 'Historial', icon: Clock },
+    { id: 'security' as const, label: 'Seguridad', icon: Shield },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3">
-          <div>
-            <h1 className="text-lg font-extrabold text-slate-900">
-              {session?.nombreCliente || 'Portal GestoPago'}
-            </h1>
-            <p className="text-xs text-slate-500">
-              Cuenta: <span className="font-mono">{session?.numCuenta}</span> • Saldo:{' '}
-              <span className="font-bold text-sky-700">
-                {formatMoney(session?.saldoDisponible || 0)}
-              </span>
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTab('catalog')}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold ${
-                tab === 'catalog'
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <ShoppingBag className="h-4 w-4" />
-              Catálogo
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('history')}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold ${
-                tab === 'history'
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <Clock className="h-4 w-4" />
-              Historial
-            </button>
-            {!session?.faceIdEnabled && (
-              <button
-                type="button"
-                onClick={() => setFaceEnrollOpen(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-700 hover:bg-sky-100"
-              >
-                <ScanFace className="h-4 w-4" />
-                Activar Face ID
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-            >
-              <LogOut className="h-4 w-4" />
-              Salir
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl p-4 sm:p-6">
-        {tab === 'catalog' ? (
-          <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && loadCatalog(0)}
-                  placeholder="Buscar servicio o producto (Telcel, CFE, Netflix...)"
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => loadCatalog(0)}
-                className="flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Actualizar
-              </button>
+    <div className="min-h-screen bg-[#F8FAFC] lg:flex">
+      {/* Sidebar Desktop Minimalista */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:justify-between border-r border-slate-200 bg-white p-5">
+        <div className="space-y-8">
+          <div className="flex items-center gap-3 px-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white">
+              <ShieldCheck className="h-5 w-5 text-emerald-400" />
             </div>
+            <div>
+              <p className="text-sm font-extrabold tracking-tight text-slate-900">GestoPago</p>
+              <p className="text-[11px] text-slate-500">Comercio Digital</p>
+            </div>
+          </div>
 
-            <div className="flex gap-2 overflow-x-auto pb-2">
-              {CATEGORIES.map((c) => (
+          <nav className="space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
                 <button
-                  key={String(c.id)}
+                  key={item.id}
                   type="button"
-                  onClick={() => setSelectedCategory(c.id)}
-                  className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition ${
-                    selectedCategory === c.id
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                  onClick={() => setTab(item.id)}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                    active
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  {c.label}
+                  <Icon className="h-4 w-4" />
+                  {item.label}
                 </button>
-              ))}
-            </div>
+              );
+            })}
+          </nav>
+        </div>
 
-            {catalogLoading ? (
-              <div className="py-16 text-center text-sm text-slate-500">Cargando catálogo...</div>
-            ) : products.length === 0 ? (
-              <div className="rounded-2xl bg-white p-12 text-center text-sm text-slate-500 shadow-sm">
-                No se encontraron productos disponibles.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {products.map((prod) => (
+        <div className="space-y-3 border-t border-slate-100 pt-4">
+          <div className="px-2">
+            <p className="truncate text-xs font-bold text-slate-900">{session?.nombreCliente}</p>
+            <p className="truncate text-[11px] text-slate-500">{session?.correo}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Cerrar sesión
+          </button>
+        </div>
+      </aside>
+
+      {/* Contenido Principal */}
+      <div className="flex-1 pb-24 lg:pb-10">
+        {/* Header Móvil */}
+        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur lg:hidden">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-white">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            </div>
+            <div>
+              <p className="text-sm font-extrabold text-slate-900">{session?.nombreCliente || 'GestoPago'}</p>
+              <p className="text-[11px] font-semibold text-emerald-700 tabular-nums">
+                {hideBalance ? '••••••' : formatMoney(session?.saldoDisponible || 0)}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="rounded-xl border border-slate-200 p-2 text-slate-700 hover:bg-slate-100"
+            aria-label="Cerrar sesión"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </header>
+
+        <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6 lg:p-8">
+          {/* Tarjeta Wallet Hero */}
+          <section className="relative overflow-hidden rounded-3xl bg-[#0B1120] p-6 text-white shadow-lg sm:p-7">
+            <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+                  <span>Saldo disponible</span>
                   <button
-                    key={prod.idProducto}
+                    type="button"
+                    onClick={() => setHideBalance((v) => !v)}
+                    className="rounded-md p-1 hover:bg-white/10 hover:text-white"
+                    aria-label="Mostrar u ocultar saldo"
+                  >
+                    {hideBalance ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+                <p className="mt-1 text-3xl font-extrabold tracking-tight text-white tabular-nums sm:text-4xl">
+                  {hideBalance ? '$••••••' : formatMoney(session?.saldoDisponible || 0)}
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                  <span className="font-mono text-slate-400">{session?.numCuenta}</span>
+                  <button
+                    type="button"
+                    onClick={copyAccount}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-white/15"
+                  >
+                    {copiedAccount ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedAccount ? 'Copiada' : 'Copiar'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                    session?.faceIdEnabled
+                      ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                      : 'bg-white/10 text-slate-300 ring-1 ring-white/15'
+                  }`}
+                >
+                  <ScanFace className="h-3.5 w-3.5" />
+                  {session?.faceIdEnabled ? 'Face ID 128-D activo' : 'Face ID pendiente'}
+                </span>
+                {!session?.faceIdEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setFaceEnrollOpen(true)}
+                    className="rounded-full bg-white px-3.5 py-1 text-xs font-bold text-slate-900 hover:bg-slate-100"
+                  >
+                    Activar Face ID
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {tab === 'catalog' && (
+            <section className="space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
+                    Servicios y Recargas
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {catTotalElements > 0
+                      ? `${catTotalElements} productos disponibles en catálogo GestoPago`
+                      : 'Selecciona una categoría o busca por marca'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 sm:w-80">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Buscar Telcel, CFE, Telmex..."
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => setSearch('')}
+                        className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadCatalog(0)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    title="Actualizar lista"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${catalogLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {CATEGORIES.map((c) => {
+                  const active = selectedCategory === c.id;
+                  return (
+                    <button
+                      key={String(c.id)}
+                      type="button"
+                      onClick={() => setSelectedCategory(c.id)}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {catalogLoading ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="h-24 animate-pulse rounded-2xl border border-slate-200 bg-white p-4"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="h-12 w-12 rounded-xl bg-slate-100" />
+                        <div className="flex-1 space-y-2">
+                          <div className="h-3.5 w-3/4 rounded bg-slate-100" />
+                          <div className="h-3 w-1/2 rounded bg-slate-100" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : products.length === 0 ? (
+                <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center">
+                  <p className="text-sm font-semibold text-slate-700">
+                    No encontramos productos para esa búsqueda.
+                  </p>
+                  <button
                     type="button"
                     onClick={() => {
-                      setSelectedProduct(prod);
-                      setReferencia(prod.idCatTipoServicio === 10 || prod.idCatTipoServicio === 11 ? '5512345678' : '');
-                      setPurchaseOutcome(null);
+                      setSearch('');
+                      setSelectedCategory(null);
                     }}
-                    className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-sky-400 hover:shadow-md"
+                    className="mt-3 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
                   >
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100">
-                      {prod.logoUrl ? (
-                        <img
-                          src={prod.logoUrl}
-                          alt={prod.servicio}
-                          className="h-12 w-12 object-contain"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).style.display = 'none';
-                          }}
-                        />
-                      ) : (
-                        <CreditCard className="h-6 w-6 text-sky-600" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-bold text-slate-900">{prod.producto}</p>
-                      <p className="truncate text-xs text-slate-500">
-                        {prod.servicio} • {prod.categoria}
-                      </p>
-                      <p className="mt-1 text-sm font-extrabold text-sky-700">
-                        {prod.precio > 0 ? formatMoney(prod.precio) : 'Importe variable'}
-                      </p>
-                    </div>
+                    Ver todo el catálogo
                   </button>
-                ))}
-              </div>
-            )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {products.map((prod) => (
+                    <button
+                      key={prod.idProducto}
+                      type="button"
+                      onClick={() => openCheckout(prod)}
+                      className="group flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-900 hover:shadow-sm"
+                    >
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 text-sm font-extrabold text-slate-700">
+                        {prod.logoUrl ? (
+                          <img
+                            src={prod.logoUrl}
+                            alt={prod.servicio}
+                            className="h-10 w-10 object-contain"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          prod.servicio.slice(0, 2).toUpperCase()
+                        )}
+                      </div>
 
-            {catTotalPages > 1 && (
-              <div className="flex items-center justify-center gap-4 pt-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-slate-900">{prod.producto}</p>
+                        <p className="truncate text-xs text-slate-500">
+                          {prod.servicio} • {prod.categoria}
+                        </p>
+                        <p className="mt-1 text-xs font-extrabold tabular-nums text-emerald-700">
+                          {prod.tipoFront === 2
+                            ? 'Pago de recibo (importe variable)'
+                            : prod.precio > 0
+                              ? formatMoney(prod.precio)
+                              : 'Importe variable'}
+                        </p>
+                      </div>
+
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:text-slate-900" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {catTotalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={catPage === 0}
+                    onClick={() => loadCatalog(catPage - 1)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+                  <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                    Página {catPage + 1} de {catTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={catPage + 1 >= catTotalPages}
+                    onClick={() => loadCatalog(catPage + 1)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
+                  >
+                    Siguiente
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === 'history' && (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
+                    Historial de Compras Exitosas
+                  </h2>
+                  <p className="text-xs text-slate-500">Toca una operación para abrir tu comprobante digital</p>
+                </div>
                 <button
                   type="button"
-                  disabled={catPage === 0}
-                  onClick={() => loadCatalog(catPage - 1)}
-                  className="rounded-lg border px-3 py-1 text-sm disabled:opacity-40"
+                  onClick={() => loadHistory(histPage)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  Anterior
-                </button>
-                <span className="text-xs font-semibold text-slate-600">
-                  Página {catPage + 1} de {catTotalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={catPage + 1 >= catTotalPages}
-                  onClick={() => loadCatalog(catPage + 1)}
-                  className="rounded-lg border px-3 py-1 text-sm disabled:opacity-40"
-                >
-                  Siguiente
+                  <RefreshCw className={`h-3.5 w-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
+                  Refrescar
                 </button>
               </div>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">Historial de Compras Exitosas</h2>
+
+              {historyLoading ? (
+                <div className="space-y-2.5">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="h-16 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+                  ))}
+                </div>
+              ) : history.length === 0 ? (
+                <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+                  Aún no hay compras exitosas registradas en esta cuenta.
+                </div>
+              ) : (
+                <>
+                  {/* Tabla Desktop */}
+                  <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-slate-100 bg-slate-50/70 text-[11px] uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3">Fecha</th>
+                          <th className="px-4 py-3">Producto</th>
+                          <th className="px-4 py-3">Referencia</th>
+                          <th className="px-4 py-3">Folio</th>
+                          <th className="px-4 py-3 text-right">Importe</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {history.map((item) => (
+                          <tr
+                            key={item.idTransaccion}
+                            onClick={() => setDetailTx(item)}
+                            className="cursor-pointer transition hover:bg-slate-50"
+                          >
+                            <td className="px-4 py-3 text-xs text-slate-500">
+                              {item.fechaTransaccion
+                                ? new Date(item.fechaTransaccion).toLocaleString('es-MX')
+                                : '-'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-bold text-slate-900">{item.nombreProducto}</p>
+                              <p className="text-[11px] text-slate-500">{item.nombreServicio}</p>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                              {item.telefonoReferencia}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                              {item.folioProveedor || item.randomString}
+                            </td>
+                            <td className="px-4 py-3 text-right font-extrabold text-emerald-700 tabular-nums">
+                              {formatMoney(item.precio)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Cards Móvil */}
+                  <div className="space-y-2.5 md:hidden">
+                    {history.map((item) => (
+                      <button
+                        key={item.idTransaccion}
+                        type="button"
+                        onClick={() => setDetailTx(item)}
+                        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-slate-900">
+                            {item.nombreProducto}
+                          </p>
+                          <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                            Folio {item.folioProveedor || item.randomString}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-extrabold text-emerald-700 tabular-nums">
+                            {formatMoney(item.precio)}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {item.fechaTransaccion
+                              ? new Date(item.fechaTransaccion).toLocaleDateString('es-MX')
+                              : ''}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {histTotalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    disabled={histPage === 0}
+                    onClick={() => loadHistory(histPage - 1)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
+                  >
+                    Anterior
+                  </button>
+                  <span className="text-xs font-semibold text-slate-500">
+                    Página {histPage + 1} de {histTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={histPage + 1 >= histTotalPages}
+                    onClick={() => loadHistory(histPage + 1)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-40"
+                  >
+                    Siguiente
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === 'security' && (
+            <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <ScanFace className="h-5 w-5 text-slate-900" />
+                  <h3 className="text-sm font-extrabold text-slate-900">Biometría Facial 128-D</h3>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Vincula o actualiza tu descriptor facial neuronal con prueba de vida para iniciar
+                  sesión y autorizar compras sin escribir contraseña.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setFaceEnrollOpen(true)}
+                  className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  {session?.faceIdEnabled ? 'Actualizar Face ID' : 'Registrar Face ID ahora'}
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <Lock className="h-5 w-5 text-slate-900" />
+                  <h3 className="text-sm font-extrabold text-slate-900">Sesión Única y Catálogo</h3>
+                </div>
+                <p className="text-xs text-slate-500">
+                  ID de sesión activo:{' '}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {session?.sessionId?.slice(0, 14) || 'N/A'}...
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={handleManualSync}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
+                  {syncBusy ? 'Consultando GestoPago...' : 'Sincronizar catálogo con GestoPago'}
+                </button>
+                {syncMsg && (
+                  <p className="rounded-xl bg-slate-50 p-2.5 text-xs text-slate-700">{syncMsg}</p>
+                )}
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+
+      {/* Bottom Bar Móvil */}
+      <nav className="fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 py-2 backdrop-blur lg:hidden">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`flex flex-col items-center gap-0.5 px-4 py-1 text-[11px] font-bold ${
+                active ? 'text-slate-900' : 'text-slate-400'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Modal Checkout */}
+      {selectedProduct && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  {selectedProduct.servicio}
+                </p>
+                <h3 className="text-lg font-extrabold text-slate-900">{selectedProduct.producto}</h3>
+              </div>
               <button
                 type="button"
-                onClick={() => loadHistory(histPage)}
-                className="flex items-center gap-1.5 rounded-xl border bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                onClick={() => setSelectedProduct(null)}
+                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Refrescar
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            {historyLoading ? (
-              <div className="py-16 text-center text-sm text-slate-500">Cargando historial...</div>
-            ) : history.length === 0 ? (
-              <div className="rounded-2xl bg-white p-12 text-center text-sm text-slate-500 shadow-sm">
-                Aún no hay compras exitosas registradas para esta cuenta.
-              </div>
-            ) : (
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                    <tr>
-                      <th className="px-4 py-3">Fecha</th>
-                      <th className="px-4 py-3">Producto</th>
-                      <th className="px-4 py-3">Referencia</th>
-                      <th className="px-4 py-3">Folio / Auth</th>
-                      <th className="px-4 py-3 text-right">Importe</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {history.map((item) => (
-                      <tr
-                        key={item.idTransaccion}
-                        onClick={() => setDetailTx(item)}
-                        className="cursor-pointer hover:bg-sky-50/70"
-                      >
-                        <td className="px-4 py-3 text-xs text-slate-500">
-                          {item.fechaTransaccion
-                            ? new Date(item.fechaTransaccion).toLocaleString('es-MX')
-                            : '-'}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-slate-900">
-                          {item.nombreProducto}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                          {item.telefonoReferencia}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                          {item.folioProveedor || item.randomString}
-                        </td>
-                        <td className="px-4 py-3 text-right font-bold text-emerald-700">
-                          {formatMoney(item.precio)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {histTotalPages > 1 && (
-              <div className="flex items-center justify-center gap-4">
-                <button
-                  type="button"
-                  disabled={histPage === 0}
-                  onClick={() => loadHistory(histPage - 1)}
-                  className="rounded-lg border px-3 py-1 text-sm disabled:opacity-40"
-                >
-                  Anterior
-                </button>
-                <span className="text-xs font-semibold text-slate-600">
-                  Página {histPage + 1} de {histTotalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={histPage + 1 >= histTotalPages}
-                  onClick={() => loadHistory(histPage + 1)}
-                  className="rounded-lg border px-3 py-1 text-sm disabled:opacity-40"
-                >
-                  Siguiente
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </main>
-
-      {selectedProduct && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <h3 className="text-xl font-extrabold text-slate-900">{selectedProduct.producto}</h3>
-            <p className="text-sm font-bold text-sky-700">
-              {selectedProduct.servicio} • {formatMoney(selectedProduct.precio)}
-            </p>
             {selectedProduct.legend && (
-              <p className="mt-2 text-xs text-slate-600">{selectedProduct.legend}</p>
+              <p className="mt-2 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                {selectedProduct.legend}
+              </p>
             )}
 
             {purchaseOutcome && (
               <div
-                className={`mt-4 rounded-xl border p-3 text-sm ${
+                className={`mt-4 rounded-2xl border p-3.5 text-xs ${
                   purchaseOutcome.type === 'success'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                     : purchaseOutcome.type === 'uncertain'
@@ -545,9 +894,14 @@ export const DashboardPage: React.FC = () => {
                   <span>{purchaseOutcome.message}</span>
                 </div>
                 {purchaseOutcome.detail && (
-                  <p className="mt-1 font-mono text-xs">
-                    Folio: {purchaseOutcome.detail.folioProveedor || purchaseOutcome.detail.randomString}{' '}
-                    | Auth: {purchaseOutcome.detail.autorizacionProveedor || 'N/A'}
+                  <p className="mt-1 font-mono text-[11px]">
+                    Folio: {purchaseOutcome.detail.folioProveedor || purchaseOutcome.detail.randomString} •
+                    Auth: {purchaseOutcome.detail.autorizacionProveedor || 'N/A'}
+                  </p>
+                )}
+                {purchaseOutcome.detail?.pinDigital && (
+                  <p className="mt-1 font-mono text-xs font-bold">
+                    PIN: {purchaseOutcome.detail.pinDigital}
                   </p>
                 )}
                 {purchaseOutcome.type === 'uncertain' && purchaseOutcome.detail?.idTransaccion && (
@@ -556,7 +910,7 @@ export const DashboardPage: React.FC = () => {
                     onClick={() => handleConfirmTx(purchaseOutcome.detail!.idTransaccion)}
                     className="mt-2 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white"
                   >
-                    Verificar con confirmTx.do
+                    Verificar estado real (confirmTx)
                   </button>
                 )}
               </div>
@@ -564,9 +918,9 @@ export const DashboardPage: React.FC = () => {
 
             <div className="mt-4 space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
                   {selectedProduct.tipoFront === 2
-                    ? 'Referencia del recibo'
+                    ? 'Referencia / número de recibo'
                     : 'Teléfono (10 dígitos)'}
                 </label>
                 <input
@@ -574,82 +928,150 @@ export const DashboardPage: React.FC = () => {
                   disabled={purchaseBusy}
                   value={referencia}
                   onChange={(e) => setReferencia(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  placeholder={selectedProduct.tipoFront === 2 ? 'Ej. 5512345678' : '10 dígitos'}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-sm font-mono focus:border-slate-900 focus:bg-white focus:outline-none"
                 />
               </div>
+
+              {selectedProduct.tipoFront === 2 || selectedProduct.precio <= 0 ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Monto a pagar (MXN)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    disabled={purchaseBusy}
+                    value={monto}
+                    onChange={(e) => setMonto(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-sm font-bold tabular-nums focus:border-slate-900 focus:bg-white focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-slate-500">Total a pagar</span>
+                  <span className="text-base font-extrabold text-slate-900 tabular-nums">
+                    {formatMoney(selectedProduct.precio)}
+                  </span>
+                </div>
+              )}
+
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  PIN / Contraseña de autorización
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Contraseña de autorización
                 </label>
-                <input
-                  type="password"
-                  disabled={purchaseBusy}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type={showPin ? 'text' : 'password'}
+                    disabled={purchaseBusy}
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value)}
+                    placeholder="Tu contraseña"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-3 pr-10 text-sm focus:border-slate-900 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((v) => !v)}
+                    className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-col gap-2">
+            <div className="mt-5 space-y-2">
               <button
                 type="button"
                 disabled={purchaseBusy}
                 onClick={() => executePurchase()}
-                className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
               >
-                {purchaseBusy ? 'Procesando compra única...' : 'Confirmar Compra'}
+                {purchaseBusy ? 'Procesando pago...' : 'Confirmar y Pagar'}
               </button>
               {session?.faceIdEnabled && (
                 <button
                   type="button"
                   disabled={purchaseBusy}
                   onClick={() => setFacePayOpen(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <ScanFace className="h-4 w-4 text-sky-600" />
+                  <ScanFace className="h-4 w-4 text-slate-900" />
                   Autorizar con Face ID
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setSelectedProduct(null)}
-                className="w-full py-2 text-xs font-semibold text-slate-500 hover:underline"
-              >
-                Cerrar
-              </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* Modal Detalle Recibo */}
       {detailTx && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-2 text-emerald-700">
-              <CheckCircle2 className="h-6 w-6" />
-              <h3 className="text-lg font-extrabold text-slate-900">Detalle de Operación Exitosa</h3>
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-emerald-700">
+                <CheckCircle2 className="h-5 w-5" />
+                <h3 className="text-base font-extrabold text-slate-900">Comprobante Digital</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailTx(null)}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
             <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs">
-              <p><span className="font-semibold text-slate-500">Servicio / Producto:</span> <span className="font-bold text-slate-900">{detailTx.nombreServicio} — {detailTx.nombreProducto}</span></p>
-              <p><span className="font-semibold text-slate-500">Fecha y hora:</span> {detailTx.fechaTransaccion ? new Date(detailTx.fechaTransaccion).toLocaleString('es-MX') : '-'}</p>
-              <p><span className="font-semibold text-slate-500">Referencia / Teléfono:</span> <span className="font-mono">{detailTx.telefonoReferencia}</span></p>
-              <p><span className="font-semibold text-slate-500">Folio proveedor:</span> <span className="font-mono">{detailTx.folioProveedor || detailTx.randomString}</span></p>
-              <p><span className="font-semibold text-slate-500">Autorización:</span> <span className="font-mono">{detailTx.autorizacionProveedor || 'N/A'}</span></p>
-              <p><span className="font-semibold text-slate-500">Importe:</span> <span className="font-bold text-emerald-700">{formatMoney(detailTx.precio)}</span></p>
+              <p>
+                <span className="text-slate-500">Producto:</span>{' '}
+                <span className="font-bold text-slate-900">
+                  {detailTx.nombreServicio} — {detailTx.nombreProducto}
+                </span>
+              </p>
+              <p>
+                <span className="text-slate-500">Fecha:</span>{' '}
+                {detailTx.fechaTransaccion
+                  ? new Date(detailTx.fechaTransaccion).toLocaleString('es-MX')
+                  : '-'}
+              </p>
+              <p>
+                <span className="text-slate-500">Referencia:</span>{' '}
+                <span className="font-mono font-semibold">{detailTx.telefonoReferencia}</span>
+              </p>
+              <p>
+                <span className="text-slate-500">Folio proveedor:</span>{' '}
+                <span className="font-mono font-semibold">
+                  {detailTx.folioProveedor || detailTx.randomString}
+                </span>
+              </p>
+              <p>
+                <span className="text-slate-500">Autorización:</span>{' '}
+                <span className="font-mono font-semibold">
+                  {detailTx.autorizacionProveedor || 'N/A'}
+                </span>
+              </p>
+              <p>
+                <span className="text-slate-500">Importe:</span>{' '}
+                <span className="font-extrabold text-emerald-700 tabular-nums">
+                  {formatMoney(detailTx.precio)}
+                </span>
+              </p>
               {detailTx.pinDigital && (
-                <p><span className="font-semibold text-slate-500">PIN digital:</span> <span className="font-mono font-bold text-sky-700">{detailTx.pinDigital}</span></p>
+                <p>
+                  <span className="text-slate-500">PIN digital:</span>{' '}
+                  <span className="font-mono font-bold text-slate-900">{detailTx.pinDigital}</span>
+                </p>
               )}
-              {detailTx.leyendaCanje && (
-                <p className="text-slate-600">{detailTx.leyendaCanje}</p>
-              )}
+              {detailTx.leyendaCanje && <p className="text-slate-600">{detailTx.leyendaCanje}</p>}
             </div>
             <button
               type="button"
               onClick={() => setDetailTx(null)}
-              className="mt-4 w-full rounded-xl bg-slate-900 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
+              className="mt-4 h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white hover:bg-slate-800"
             >
-              Cerrar detalle
+              Listo
             </button>
           </div>
         </div>

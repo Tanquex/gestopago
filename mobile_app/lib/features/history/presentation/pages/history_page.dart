@@ -24,27 +24,52 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   void _showDetail(PaymentResult tx) {
-    showDialog<void>(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: Text(tx.nombreProducto),
-        content: Column(
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Servicio: ${tx.nombreServicio}'),
-            Text('Importe: ${_currency.format(tx.precio)}'),
-            Text('Referencia: ${tx.telefonoReferencia}'),
-            Text('Folio proveedor: ${tx.folioProveedor ?? "N/A"}'),
-            Text('Autorización: ${tx.autorizacionProveedor ?? "N/A"}'),
-            Text('Llave idempotencia: ${tx.randomString}'),
-            if (tx.fechaTransaccion != null)
-              Text('Fecha: ${_dateFmt.format(tx.fechaTransaccion!)}'),
+            const Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: Color(0xFF059669)),
+                SizedBox(width: 8),
+                Text('Comprobante Digital', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${tx.nombreServicio} • ${tx.nombreProducto}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Text('Importe: ${_currency.format(tx.precio)}', style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w800)),
+                  Text('Referencia: ${tx.telefonoReferencia}'),
+                  Text('Folio proveedor: ${tx.folioProveedor ?? "N/A"}'),
+                  Text('Autorización: ${tx.autorizacionProveedor ?? "N/A"}'),
+                  Text('Idempotencia: ${tx.randomString}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  if (tx.fechaTransaccion != null)
+                    Text('Fecha: ${_dateFmt.format(tx.fechaTransaccion!)}'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Listo')),
           ],
         ),
-        actions: [
-          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cerrar')),
-        ],
       ),
     );
   }
@@ -58,22 +83,30 @@ class _HistoryPageState extends State<HistoryPage> {
         }
         if (state is HistoryError) {
           return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(state.message),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () => context.read<HistoryCubit>().loadHistory(numCuenta: widget.numCuenta),
-                  child: const Text('Reintentar'),
-                ),
-              ],
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(state.message, textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () => context.read<HistoryCubit>().loadHistory(numCuenta: widget.numCuenta),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              ),
             ),
           );
         }
         if (state is HistoryLoaded) {
           if (state.purchases.isEmpty) {
-            return const Center(child: Text('Aún no tienes compras exitosas registradas.'));
+            return const Center(
+              child: Text(
+                'Aún no tienes compras exitosas registradas.',
+                style: TextStyle(color: Color(0xFF64748B)),
+              ),
+            );
           }
           return Column(
             children: [
@@ -87,21 +120,25 @@ class _HistoryPageState extends State<HistoryPage> {
                     itemBuilder: (context, index) {
                       final tx = state.purchases[index];
                       return Card(
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         child: ListTile(
                           onTap: () => _showDetail(tx),
-                          leading: const CircleAvatar(
-                            backgroundColor: Color(0xFFDCFCE7),
-                            child: Icon(Icons.check_circle, color: Color(0xFF16A34A)),
+                          leading: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 22),
                           ),
-                          title: Text(tx.nombreProducto, style: const TextStyle(fontWeight: FontWeight.w700)),
+                          title: Text(tx.nombreProducto, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                           subtitle: Text(
-                            'Ref: ${tx.folioProveedor ?? tx.randomString}\n${tx.fechaTransaccion != null ? _dateFmt.format(tx.fechaTransaccion!) : ""}',
+                            'Folio: ${tx.folioProveedor ?? tx.randomString} • ${tx.fechaTransaccion != null ? _dateFmt.format(tx.fechaTransaccion!) : ""}',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                           ),
-                          isThreeLine: true,
                           trailing: Text(
                             _currency.format(tx.precio),
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
                           ),
                         ),
                       );
@@ -111,7 +148,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
               if (state.totalPages > 1)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -121,7 +158,7 @@ class _HistoryPageState extends State<HistoryPage> {
                             : null,
                         icon: const Icon(Icons.chevron_left),
                       ),
-                      Text('Página ${state.page + 1} de ${state.totalPages}'),
+                      Text('Página ${state.page + 1} de ${state.totalPages}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                       IconButton(
                         onPressed: state.page + 1 < state.totalPages
                             ? () => context.read<HistoryCubit>().loadHistory(numCuenta: widget.numCuenta, page: state.page + 1)

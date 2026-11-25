@@ -2,15 +2,19 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Mail,
   ScanFace,
-  ShieldCheck,
 } from 'lucide-react';
 import { apiClient, sessionStorageUtil } from '../core/api/apiClient';
 import { encryptWithAntiReplay, sanitizeInput } from '../core/security/inCodeCrypto';
 import { PreAuthChallenge, UserSession } from '../core/types';
+import { AuthLayout } from '../components/AuthLayout';
 import { FaceIdScannerModal } from '../components/FaceIdScannerModal';
 import { QrCodeBox } from '../components/QrCodeBox';
 
@@ -30,13 +34,30 @@ export const LoginPage: React.FC = () => {
 
   const [correo, setCorreo] = useState('');
   const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [otp, setOtp] = useState('');
+  const [showQrSetup, setShowQrSetup] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(routeNotice || null);
   const [challenge, setChallenge] = useState<PreAuthChallenge | null>(null);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [faceModalOpen, setFaceModalOpen] = useState(false);
   const [faceMode, setFaceMode] = useState<'login' | '2fa'>('login');
+
+  const persistAndEnter = (data: UserSession) => {
+    const session: UserSession = {
+      token: data.token,
+      correo: data.correo,
+      clienteId: data.clienteId,
+      nombreCliente: data.nombreCliente,
+      numCuenta: data.numCuenta,
+      saldoDisponible: Number(data.saldoDisponible || 0),
+      sessionId: data.sessionId,
+      faceIdEnabled: Boolean(data.faceIdEnabled),
+    };
+    sessionStorageUtil.setSession(session.token, session);
+    navigate('/dashboard', { replace: true });
+  };
 
   const handleLogin = async (forceClose = false) => {
     setError(null);
@@ -58,12 +79,12 @@ export const LoginPage: React.FC = () => {
       });
 
       setConflict(null);
+      setShowQrSetup(false);
       setChallenge({
         preAuthToken: res.data.preAuthToken,
         correo: res.data.correo,
         totpSecret: res.data.totpSecret,
         otpauthUri: res.data.otpauthUri,
-        demoCurrentOtpHint: res.data.demoCurrentOtpHint,
         faceIdEnabled: Boolean(res.data.faceIdEnabled),
       });
     } catch (err: unknown) {
@@ -101,18 +122,7 @@ export const LoginPage: React.FC = () => {
         encryptedPayload,
       });
 
-      const session: UserSession = {
-        token: res.data.token,
-        correo: res.data.correo,
-        clienteId: res.data.clienteId,
-        nombreCliente: res.data.nombreCliente,
-        numCuenta: res.data.numCuenta,
-        saldoDisponible: Number(res.data.saldoDisponible || 0),
-        sessionId: res.data.sessionId,
-        faceIdEnabled: Boolean(res.data.faceIdEnabled),
-      };
-      sessionStorageUtil.setSession(session.token, session);
-      navigate('/dashboard', { replace: true });
+      persistAndEnter(res.data);
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: Record<string, unknown> } };
       setError(String(axiosErr?.response?.data?.mensaje || 'Código 2FA inválido o expirado.'));
@@ -144,18 +154,7 @@ export const LoginPage: React.FC = () => {
         deviceInfo: 'Web Portal (Face ID)',
         encryptedPayload,
       });
-      const session: UserSession = {
-        token: res.data.token,
-        correo: res.data.correo,
-        clienteId: res.data.clienteId,
-        nombreCliente: res.data.nombreCliente,
-        numCuenta: res.data.numCuenta,
-        saldoDisponible: Number(res.data.saldoDisponible || 0),
-        sessionId: res.data.sessionId,
-        faceIdEnabled: true,
-      };
-      sessionStorageUtil.setSession(session.token, session);
-      navigate('/dashboard', { replace: true });
+      persistAndEnter({ ...res.data, faceIdEnabled: true });
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: Record<string, unknown> } };
       const status = axiosErr?.response?.status;
@@ -194,18 +193,7 @@ export const LoginPage: React.FC = () => {
         deviceInfo: 'Web Portal (Face ID)',
         encryptedPayload,
       });
-      const session: UserSession = {
-        token: res.data.token,
-        correo: res.data.correo,
-        clienteId: res.data.clienteId,
-        nombreCliente: res.data.nombreCliente,
-        numCuenta: res.data.numCuenta,
-        saldoDisponible: Number(res.data.saldoDisponible || 0),
-        sessionId: res.data.sessionId,
-        faceIdEnabled: true,
-      };
-      sessionStorageUtil.setSession(session.token, session);
-      navigate('/dashboard', { replace: true });
+      persistAndEnter({ ...res.data, faceIdEnabled: true });
     } catch {
       setError('No se pudo cerrar la sesión anterior.');
     } finally {
@@ -215,188 +203,228 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-sky-900 p-4">
-      <div className="w-full max-w-md rounded-3xl bg-white p-8 shadow-2xl">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
-          <ShieldCheck className="h-8 w-8" />
+    <AuthLayout
+      title={challenge ? 'Verificación de Seguridad' : 'Bienvenido de nuevo'}
+      subtitle={
+        challenge
+          ? `Ingresa el código temporal de Google Authenticator para ${challenge.correo}`
+          : 'Accede con tu correo, contraseña y autenticación en dos pasos.'
+      }
+    >
+      {error && (
+        <div className="mb-5 rounded-2xl border border-red-200 bg-red-50/80 px-4 py-3 text-xs font-medium text-red-800">
+          {error}
         </div>
-        <h1 className="text-center text-2xl font-extrabold text-slate-900">GestoPago Web</h1>
-        <p className="mt-1 text-center text-xs text-slate-500">
-          Arquitectura Empresarial • Keycloak RS256 • 2FA • AES-256-CBC
-        </p>
+      )}
 
-        {error && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-            {error}
+      {!challenge ? (
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleLogin(false);
+          }}
+        >
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              Correo electrónico
+            </label>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="nombre@correo.com"
+                value={correo}
+                onChange={(e) => setCorreo(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-3 text-sm text-slate-900 transition focus:border-slate-900 focus:bg-white focus:outline-none"
+              />
+            </div>
           </div>
-        )}
 
-        {!challenge ? (
-          <form
-            className="mt-6 space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleLogin(false);
-            }}
-          >
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Correo</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="email"
-                  required
-                  value={correo}
-                  onChange={(e) => setCorreo(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Contraseña</label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold text-white transition hover:bg-sky-700 disabled:opacity-50"
-            >
-              {loading ? 'Validando credenciales cifradas...' : 'Iniciar Sesión'}
-            </button>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                if (!correo.trim() || !correo.includes('@')) {
-                  setError('Ingresa tu correo electrónico antes de validar con Face ID.');
-                  return;
-                }
-                setError(null);
-                setFaceMode('login');
-                setFaceModalOpen(true);
-              }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <ScanFace className="h-4 w-4 text-sky-600" />
-              Ingresar con Face ID (Cámara 128-D)
-            </button>
-
-            <div className="flex items-center justify-between pt-2 text-xs">
-              <Link to="/register" className="font-bold text-sky-700 hover:underline">
-                Crear cuenta nueva
-              </Link>
-              <Link to="/recover" className="font-semibold text-slate-500 hover:text-slate-800 hover:underline">
-                Recuperar acceso / 2FA
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-700">Contraseña</label>
+              <Link to="/recover" className="text-xs font-semibold text-slate-500 hover:text-slate-900">
+                ¿Olvidaste tu acceso?
               </Link>
             </div>
-          </form>
-        ) : (
-          <div className="mt-6 space-y-4">
-            <div className="rounded-xl bg-sky-50 p-3 text-center text-xs text-sky-900">
-              <p className="font-bold">Verificación Multifactor (2FA TOTP en Servidor)</p>
-              <p className="mt-1 text-[11px] text-sky-800">
-                Escanea el código QR con Google Authenticator o Authy si aún no lo vinculas:
-              </p>
-              {challenge.otpauthUri && (
-                <div className="my-3 flex justify-center">
-                  <QrCodeBox value={challenge.otpauthUri} size={148} />
-                </div>
-              )}
-              {challenge.totpSecret && (
-                <p className="text-[11px] text-sky-700">
-                  Clave de configuración: <span className="font-mono font-bold select-all">{challenge.totpSecret}</span>
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Código TOTP (6 dígitos)
-              </label>
-              <div className="relative">
-                <KeyRound className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  maxLength={6}
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                  placeholder="000000"
-                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3 text-center font-mono text-lg font-bold tracking-widest focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={loading || otp.length !== 6}
-              onClick={() => handleVerify2fa(false)}
-              className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50"
-            >
-              {loading ? 'Verificando en servidor...' : 'Validar 2FA y Entrar'}
-            </button>
-
-            {challenge.faceIdEnabled && (
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+              <input
+                type={showPass ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                placeholder="Tu contraseña"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-10 text-sm text-slate-900 transition focus:border-slate-900 focus:bg-white focus:outline-none"
+              />
               <button
                 type="button"
-                onClick={() => {
-                  setFaceMode('2fa');
-                  setFaceModalOpen(true);
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={() => setShowPass((v) => !v)}
+                className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
               >
-                <ScanFace className="h-4 w-4 text-sky-600" />
-                Completar 2FA con Face ID
+                {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
-            )}
+            </div>
+          </div>
 
+          <button
+            type="submit"
+            disabled={loading}
+            className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+          >
+            {loading ? 'Verificando credenciales...' : 'Continuar'}
+          </button>
+
+          <div className="relative py-1">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-slate-200" />
+            </div>
+            <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+              <span className="bg-white px-3 text-slate-400">o acceso biométrico</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              if (!correo.trim() || !correo.includes('@')) {
+                setError('Escribe primero tu correo electrónico para identificar tu perfil biométrico.');
+                return;
+              }
+              setError(null);
+              setFaceMode('login');
+              setFaceModalOpen(true);
+            }}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            <ScanFace className="h-4 w-4 text-slate-900" />
+            Entrar con Face ID
+          </button>
+
+          <p className="pt-2 text-center text-xs text-slate-500">
+            ¿Aún no tienes cuenta?{' '}
+            <Link to="/register" className="font-bold text-slate-900 hover:underline">
+              Crear cuenta gratis
+            </Link>
+          </p>
+        </form>
+      ) : (
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              Código de 6 dígitos (Google Authenticator / Authy)
+            </label>
+            <div className="relative">
+              <KeyRound className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                autoFocus
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={(e) => e.key === 'Enter' && otp.length === 6 && handleVerify2fa(false)}
+                placeholder="000 000"
+                className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-3 text-center font-mono text-xl font-bold tracking-[0.35em] text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={loading || otp.length !== 6}
+            onClick={() => handleVerify2fa(false)}
+            className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-40"
+          >
+            {loading ? 'Validando en servidor...' : 'Validar 2FA y Entrar'}
+          </button>
+
+          {challenge.faceIdEnabled && (
             <button
               type="button"
-              onClick={() => setChallenge(null)}
-              className="w-full text-center text-xs text-slate-500 hover:underline"
+              onClick={() => {
+                setFaceMode('2fa');
+                setFaceModalOpen(true);
+              }}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
-              Volver al inicio de sesión
+              <ScanFace className="h-4 w-4 text-slate-900" />
+              Confirmar segundo factor con Face ID
             </button>
-          </div>
-        )}
-      </div>
+          )}
+
+          {challenge.otpauthUri && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+              <button
+                type="button"
+                onClick={() => setShowQrSetup((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700"
+              >
+                <span>¿Aún no vinculas Google Authenticator? Mostrar QR</span>
+                {showQrSetup ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </button>
+              {showQrSetup && (
+                <div className="mt-3 flex flex-col items-center gap-2 border-t border-slate-200 pt-3">
+                  <QrCodeBox value={challenge.otpauthUri} size={148} />
+                  {challenge.totpSecret && (
+                    <p className="text-[11px] text-slate-600">
+                      Clave manual:{' '}
+                      <span className="font-mono font-bold text-slate-900 select-all">
+                        {challenge.totpSecret}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setChallenge(null);
+              setOtp('');
+              setError(null);
+            }}
+            className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-900"
+          >
+            Volver al inicio de sesión
+          </button>
+        </div>
+      )}
 
       {conflict && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="flex items-center gap-3 text-amber-600">
-              <AlertTriangle className="h-6 w-6 shrink-0" />
-              <h2 className="text-lg font-bold text-slate-900">Sesión Activa Detectada</h2>
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900">Sesión Activa Detectada</h2>
             </div>
-            <p className="mt-3 text-sm text-slate-600">{conflict.message}</p>
-            <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-              Dispositivo activo: {conflict.activeDevice}
-            </p>
-            <div className="mt-5 flex justify-end gap-3">
+            <p className="mt-3 text-sm leading-relaxed text-slate-600">{conflict.message}</p>
+            <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              Dispositivo conectado: <span className="font-bold">{conflict.activeDevice}</span>
+            </div>
+            <div className="mt-5 flex gap-3">
               <button
                 type="button"
                 onClick={() => setConflict(null)}
-                className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+                className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={() => (conflict.viaFaceId ? forceFaceIdLogin() : handleLogin(true))}
-                className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700"
+                className="flex-1 rounded-xl bg-slate-900 py-2.5 text-sm font-bold text-white hover:bg-slate-800"
               >
-                Finalizar sesión anterior y entrar
+                Cerrar anterior y entrar
               </button>
             </div>
           </div>
@@ -405,10 +433,11 @@ export const LoginPage: React.FC = () => {
 
       <FaceIdScannerModal
         open={faceModalOpen}
-        correo={correo}
+        correo={challenge?.correo || correo}
+        title={faceMode === '2fa' ? 'Confirmar 2FA con Face ID' : 'Verificación Biométrica Facial'}
         onSuccess={handleFaceIdSuccess}
         onClose={() => setFaceModalOpen(false)}
       />
-    </div>
+    </AuthLayout>
   );
 };

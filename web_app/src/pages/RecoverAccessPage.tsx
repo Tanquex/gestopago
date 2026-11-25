@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, KeyRound, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldAlert } from 'lucide-react';
 import { apiClient } from '../core/api/apiClient';
 import { encryptWithAntiReplay, sanitizeInput } from '../core/security/inCodeCrypto';
 import { RegisterResponse } from '../core/types';
+import { AuthLayout } from '../components/AuthLayout';
 import { QrCodeBox } from '../components/QrCodeBox';
 
 export const RecoverAccessPage: React.FC = () => {
@@ -12,6 +13,7 @@ export const RecoverAccessPage: React.FC = () => {
   const [rfc, setRfc] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RegisterResponse | null>(null);
@@ -43,91 +45,112 @@ export const RecoverAccessPage: React.FC = () => {
       setResult(res.data);
     } catch (err: unknown) {
       const axiosErr = err as { response?: { data?: { mensaje?: string } } };
-      setError(axiosErr?.response?.data?.mensaje || 'No se pudo verificar tu identidad para recuperar el acceso.');
+      setError(axiosErr?.response?.data?.mensaje || 'No se pudo verificar tu identidad.');
     } finally {
       setLoading(false);
     }
   };
 
+  const inputClass =
+    'h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-sm text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none';
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-sky-900 p-4">
-      <div className="w-full max-w-md rounded-3xl bg-white p-8 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
-            <KeyRound className="h-6 w-6" />
+    <AuthLayout
+      title={result ? 'Acceso restablecido' : 'Recuperar acceso y 2FA'}
+      subtitle={
+        result
+          ? 'Escanea el nuevo código QR para actualizar tu autenticador.'
+          : 'Valida tu identidad con Correo, CURP y RFC para asignar nueva contraseña y rotar tu clave 2FA.'
+      }
+    >
+      {result ? (
+        <div className="space-y-4 text-center">
+          <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
+          <div className="flex justify-center">
+            <QrCodeBox value={result.otpauthUri} size={168} />
           </div>
-          <Link to="/login" className="flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline">
-            <ArrowLeft className="h-4 w-4" /> Volver al login
+          <p className="rounded-xl border border-slate-200 bg-slate-50 py-2 font-mono text-xs font-bold text-slate-900 select-all">
+            {result.totpSecret}
+          </p>
+          <Link
+            to="/login"
+            className="flex h-11 w-full items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white hover:bg-slate-800"
+          >
+            Iniciar Sesión
           </Link>
         </div>
-
-        {result ? (
-          <div className="text-center">
-            <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
-            <h1 className="mt-2 text-xl font-extrabold text-slate-900">Acceso y 2FA Restablecidos</h1>
-            <p className="mt-1 text-xs text-slate-600">
-              Se rotó tu contraseña y tu clave TOTP. Escanea el nuevo QR en Google Authenticator.
-            </p>
-            <div className="my-4 flex justify-center">
-              <QrCodeBox value={result.otpauthUri} size={170} />
+      ) : (
+        <>
+          {error && (
+            <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
-            <p className="rounded-lg bg-slate-100 p-2 font-mono text-xs font-bold text-slate-800 select-all">
-              {result.totpSecret}
-            </p>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Correo electrónico</label>
+              <input type="email" required value={correo} onChange={(e) => setCorreo(e.target.value)} className={inputClass} />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">CURP</label>
+                <input required maxLength={18} value={curp} onChange={(e) => setCurp(e.target.value.toUpperCase())} className={`${inputClass} font-mono uppercase`} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">RFC</label>
+                <input required maxLength={13} value={rfc} onChange={(e) => setRfc(e.target.value.toUpperCase())} className={`${inputClass} font-mono uppercase`} />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Nueva contraseña</label>
+              <div className="relative">
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Mín. 8 caracteres, Aa1@"
+                  className={`${inputClass} pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                >
+                  {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Confirmar nueva contraseña</label>
+              <input
+                type={showPass ? 'text' : 'password'}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {loading ? 'Validando identidad...' : 'Restablecer Contraseña y 2FA'}
+            </button>
+
             <Link
               to="/login"
-              className="mt-5 block w-full rounded-xl bg-sky-600 py-3 text-sm font-bold text-white hover:bg-sky-700"
+              className="flex items-center justify-center gap-1 pt-1 text-xs font-semibold text-slate-500 hover:text-slate-900"
             >
-              Iniciar Sesión
+              <ArrowLeft className="h-3.5 w-3.5" /> Volver al inicio de sesión
             </Link>
-          </div>
-        ) : (
-          <>
-            <h1 className="text-xl font-extrabold text-slate-900">Recuperar Acceso y 2FA</h1>
-            <p className="mt-1 text-xs text-slate-500">
-              Verifica tu identidad con Correo, CURP y RFC para restablecer contraseña y rotar tu clave TOTP.
-            </p>
-
-            {error && (
-              <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Correo electrónico</label>
-                <input type="email" required value={correo} onChange={(e) => setCorreo(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">CURP</label>
-                <input required maxLength={18} value={curp} onChange={(e) => setCurp(e.target.value.toUpperCase())} className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm uppercase" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">RFC</label>
-                <input required maxLength={13} value={rfc} onChange={(e) => setRfc(e.target.value.toUpperCase())} className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm uppercase" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Nueva contraseña</label>
-                <input type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Min 8 chars, Aa1@" className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Confirmar nueva contraseña</label>
-                <input type="password" required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50"
-              >
-                {loading ? 'Validando identidad cifrada...' : 'Restablecer Contraseña y 2FA'}
-              </button>
-            </form>
-          </>
-        )}
-      </div>
-    </div>
+          </form>
+        </>
+      )}
+    </AuthLayout>
   );
 };

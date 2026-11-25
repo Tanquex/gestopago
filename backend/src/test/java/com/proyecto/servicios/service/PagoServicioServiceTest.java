@@ -279,6 +279,31 @@ class PagoServicioServiceTest {
     }
 
     @Test
+    @DisplayName("Pago de servicio (tipoFront=2) acepta monto variable del recibo aunque catálogo tenga comisión")
+    void pagoServicioTipoFront2AceptaMontoVariable() {
+        when(productoMongoRepository.findByIdProductoAndIdServicio(271, 107)).thenReturn(Optional.of(
+                ProductoDocument.builder().id("telmex-id").idProducto(271).idServicio(107)
+                        .servicio("Telmex").producto("Telmex").precio(10.0).tipoFront(2).build()));
+        when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString())).thenReturn(XML_EXITO);
+        when(cuentaRepository.descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("389.00"))).thenAnswer(inv -> {
+            cuenta.setSaldo(new BigDecimal("2111.00"));
+            return 1;
+        });
+
+        PagoServicioRequest req = PagoServicioRequest.builder()
+                .numCuenta(NUM_CUENTA).idServicio(107).idProducto(271)
+                .precio(new BigDecimal("389.00")).telefonoReferencia("5512345678")
+                .bandera("CON_REFERENCIA").pin("Password123*").randomString("TX-TELMEX-1").build();
+
+        PagoServicioResponseDto resp = servicio.procesarPagoServicio(req);
+        assertEquals("EXITOSA", resp.getEstatus());
+        assertEquals(new BigDecimal("2111.00"), resp.getSaldoRestante());
+
+        PagoServicioRequest badRecarga = solicitud("99.00");
+        assertThrows(ValidacionNegocioException.class, () -> servicio.procesarPagoServicio(badRecarga));
+    }
+
+    @Test
     @DisplayName("Consultar transacciones con paginación y filtros")
     void testConsultarTransacciones() {
         when(transaccionRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());

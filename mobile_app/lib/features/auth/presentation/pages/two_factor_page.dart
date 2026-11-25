@@ -22,6 +22,7 @@ class TwoFactorPage extends StatefulWidget {
 
 class _TwoFactorPageState extends State<TwoFactorPage> {
   final _otpCtrl = TextEditingController();
+  bool _showKey = false;
 
   @override
   void dispose() {
@@ -65,7 +66,7 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Verificación 2FA'),
+        title: const Text('Verificación 2FA', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => context.read<AuthCubit>().logout(),
@@ -75,7 +76,7 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
         listener: (context, state) {
           if (state is AuthError) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(state.message), backgroundColor: Colors.red.shade700),
+              SnackBar(content: Text(state.message), backgroundColor: const Color(0xFFDC2626)),
             );
           }
         },
@@ -85,59 +86,35 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Card(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(Icons.phonelink_lock_rounded, size: 54, color: Color(0xFF0284C7)),
+                      const Icon(Icons.phonelink_lock_rounded, size: 46, color: Color(0xFF0F172A)),
                       const SizedBox(height: 12),
                       const Text(
-                        'Autenticación Multifactor (TOTP)',
+                        'Autenticación en 2 pasos',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       Text(
-                        'Ingresa el código temporal de 6 dígitos de Google Authenticator para ${widget.challenge.correo}. La validación se realiza exclusivamente en el servidor.',
+                        'Ingresa el código temporal de 6 dígitos de Google Authenticator para ${widget.challenge.correo}.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                        style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
                       ),
-                      if (widget.challenge.totpSecret != null) ...[
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE0F2FE),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Column(
-                            children: [
-                              const Text(
-                                'Configuración Google Authenticator (Base32):',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
-                              ),
-                              const SizedBox(height: 4),
-                              SelectableText(
-                                widget.challenge.totpSecret!,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0C4A6E), letterSpacing: 1.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
                       const SizedBox(height: 20),
                       TextField(
                         controller: _otpCtrl,
                         keyboardType: TextInputType.number,
                         maxLength: 6,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.bold),
+                        style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.w800),
                         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                         decoration: const InputDecoration(
-                          labelText: 'Código OTP (6 dígitos)',
-                          border: OutlineInputBorder(),
+                          labelText: 'Código de 6 dígitos',
+                          counterText: '',
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -149,25 +126,64 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
                             children: [
                               FilledButton(
                                 onPressed: loading ? null : _verifyOtp,
-                                style: FilledButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(vertical: 15),
-                                ),
                                 child: loading
-                                    ? const CircularProgressIndicator(color: Colors.white)
-                                    : const Text('Verificar en Servidor'),
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Text('Validar y Entrar'),
                               ),
                               if (widget.challenge.faceIdEnabled) ...[
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 10),
                                 OutlinedButton.icon(
                                   onPressed: loading ? null : _verifyWithFaceId,
-                                  icon: const Icon(Icons.face_retouching_natural),
-                                  label: const Text('Validar con Face ID'),
+                                  icon: const Icon(Icons.face_retouching_natural, size: 20),
+                                  label: const Text('Confirmar con Face ID'),
                                 ),
                               ],
                             ],
                           );
                         },
                       ),
+                      if (widget.challenge.totpSecret != null) ...[
+                        const SizedBox(height: 14),
+                        TextButton(
+                          onPressed: () => setState(() => _showKey = !_showKey),
+                          child: Text(
+                            _showKey ? 'Ocultar clave de configuración' : '¿Primera vez? Ver clave Base32',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        if (_showKey)
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Column(
+                              children: [
+                                SelectableText(
+                                  widget.challenge.totpSecret!,
+                                  style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.5),
+                                ),
+                                const SizedBox(height: 6),
+                                TextButton.icon(
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(text: widget.challenge.totpSecret!));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Clave copiada al portapapeles')),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.copy, size: 15),
+                                  label: const Text('Copiar'),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ],
                   ),
                 ),
