@@ -68,7 +68,10 @@ export const DashboardPage: React.FC = () => {
 
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [detailTx, setDetailTx] = useState<PaymentResult | null>(null);
+  const [successPopupTx, setSuccessPopupTx] = useState<PaymentResult | null>(null);
+  const [copiedFolio, setCopiedFolio] = useState(false);
   const [referencia, setReferencia] = useState('');
+  const [refTouched, setRefTouched] = useState(false);
   const [monto, setMonto] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -185,26 +188,69 @@ export const DashboardPage: React.FC = () => {
 
   const openCheckout = (prod: ProductItem) => {
     setSelectedProduct(prod);
-    const isPin = prod.idCatTipoServicio === 10 || prod.idCatTipoServicio === 11;
-    setReferencia(isPin ? '5512345678' : '');
+    setReferencia('');
+    setRefTouched(false);
     setMonto(prod.tipoFront === 2 || prod.precio <= 0 ? '100.00' : String(prod.precio));
     setPin('');
     setShowPin(false);
     setPurchaseOutcome(null);
   };
 
+  const isServicePayment = selectedProduct?.tipoFront === 2;
+  const refMaxLen = isServicePayment ? 30 : 10;
+
+  const getReferenceStatus = (rawRef: string, serviceMode: boolean) => {
+    const clean = rawRef.trim();
+    if (!clean) {
+      return {
+        valid: false,
+        error: serviceMode
+          ? 'Ingresa la referencia o número de recibo (6 a 30 caracteres).'
+          : 'Ingresa el número telefónico de 10 dígitos.',
+      };
+    }
+    if (!serviceMode) {
+      if (!/^\d{10}$/.test(clean)) {
+        return {
+          valid: false,
+          error: `Debe tener exactamente 10 dígitos (${clean.length}/10).`,
+        };
+      }
+      if (/^(\d)\1{9}$/.test(clean)) {
+        return {
+          valid: false,
+          error: 'Ingresa un número telefónico real (no todos los dígitos iguales).',
+        };
+      }
+      return { valid: true, hint: '✓ Número válido (10 dígitos)' };
+    }
+    if (!/^[a-zA-Z0-9-]{6,30}$/.test(clean)) {
+      return {
+        valid: false,
+        error: `La referencia debe tener entre 6 y 30 caracteres (${clean.length}/30).`,
+      };
+    }
+    return { valid: true, hint: '✓ Referencia válida' };
+  };
+
+  const refValidation = getReferenceStatus(referencia, isServicePayment);
+
   const executePurchase = async (faceIdProof?: string) => {
     if (!selectedProduct || !session || purchaseLockRef.current || purchaseBusy) {
       return;
     }
+    setRefTouched(true);
     const cleanRef = sanitizeInput(referencia).trim();
     const numericAmount =
       selectedProduct.tipoFront === 2 || selectedProduct.precio <= 0
         ? Number(monto)
         : selectedProduct.precio;
 
-    if (!cleanRef) {
-      setPurchaseOutcome({ type: 'error', message: 'Ingresa el número o referencia de pago.' });
+    if (!refValidation.valid) {
+      setPurchaseOutcome({
+        type: 'error',
+        message: refValidation.error || 'Verifica el número o referencia de pago.',
+      });
       return;
     }
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
@@ -251,11 +297,6 @@ export const DashboardPage: React.FC = () => {
 
       const tx = res.data;
       if (tx.estatus === 'EXITOSA') {
-        setPurchaseOutcome({
-          type: 'success',
-          message: 'Operación confirmada exitosamente.',
-          detail: tx,
-        });
         setSession((prev) => {
           if (!prev) return prev;
           const updated = { ...prev, saldoDisponible: Number(tx.saldoRestante) };
@@ -263,6 +304,13 @@ export const DashboardPage: React.FC = () => {
           return updated;
         });
         loadHistory(0);
+        // Cierra el panel de pago y abre ventana emergente de confirmación
+        setSelectedProduct(null);
+        setPin('');
+        setReferencia('');
+        setRefTouched(false);
+        setPurchaseOutcome(null);
+        setSuccessPopupTx(tx);
       } else if (tx.estatus === 'EN_REVISION') {
         setPurchaseOutcome({
           type: 'uncertain',
@@ -299,12 +347,22 @@ export const DashboardPage: React.FC = () => {
     try {
       const res = await apiClient.post<PaymentResult>('/pagos/confirmar', { idTransaccion });
       const tx = res.data;
-      setPurchaseOutcome({
-        type: tx.estatus === 'EXITOSA' ? 'success' : 'error',
-        message: tx.mensajeProveedor || `Resultado: ${tx.estatus}`,
-        detail: tx,
-      });
       loadSessionStatus();
+      if (tx.estatus === 'EXITOSA') {
+        loadHistory(0);
+        setSelectedProduct(null);
+        setPin('');
+        setReferencia('');
+        setRefTouched(false);
+        setPurchaseOutcome(null);
+        setSuccessPopupTx(tx);
+      } else {
+        setPurchaseOutcome({
+          type: 'error',
+          message: tx.mensajeProveedor || `Resultado: ${tx.estatus}`,
+          detail: tx,
+        });
+      }
     } finally {
       setPurchaseBusy(false);
     }
@@ -856,7 +914,7 @@ export const DashboardPage: React.FC = () => {
       {/* Modal Checkout */}
       {selectedProduct && (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -882,26 +940,18 @@ export const DashboardPage: React.FC = () => {
             {purchaseOutcome && (
               <div
                 className={`mt-4 rounded-2xl border p-3.5 text-xs ${
-                  purchaseOutcome.type === 'success'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                    : purchaseOutcome.type === 'uncertain'
-                      ? 'border-amber-200 bg-amber-50 text-amber-900'
-                      : 'border-red-200 bg-red-50 text-red-900'
+                  purchaseOutcome.type === 'uncertain'
+                    ? 'border-amber-200 bg-amber-50 text-amber-900'
+                    : 'border-red-200 bg-red-50 text-red-900'
                 }`}
               >
                 <div className="flex items-center gap-2 font-bold">
-                  {purchaseOutcome.type === 'success' && <CheckCircle2 className="h-4 w-4" />}
                   <span>{purchaseOutcome.message}</span>
                 </div>
                 {purchaseOutcome.detail && (
                   <p className="mt-1 font-mono text-[11px]">
                     Folio: {purchaseOutcome.detail.folioProveedor || purchaseOutcome.detail.randomString} •
                     Auth: {purchaseOutcome.detail.autorizacionProveedor || 'N/A'}
-                  </p>
-                )}
-                {purchaseOutcome.detail?.pinDigital && (
-                  <p className="mt-1 font-mono text-xs font-bold">
-                    PIN: {purchaseOutcome.detail.pinDigital}
                   </p>
                 )}
                 {purchaseOutcome.type === 'uncertain' && purchaseOutcome.detail?.idTransaccion && (
@@ -918,19 +968,48 @@ export const DashboardPage: React.FC = () => {
 
             <div className="mt-4 space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  {selectedProduct.tipoFront === 2
-                    ? 'Referencia / número de recibo'
-                    : 'Teléfono (10 dígitos)'}
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {isServicePayment
+                      ? 'Referencia / número de recibo'
+                      : 'Teléfono móvil (10 dígitos exactos)'}
+                  </label>
+                  <span className="font-mono text-[11px] font-semibold text-slate-400">
+                    {referencia.length}/{refMaxLen}
+                  </span>
+                </div>
                 <input
                   type="text"
+                  maxLength={refMaxLen}
+                  inputMode={isServicePayment ? 'text' : 'numeric'}
                   disabled={purchaseBusy}
                   value={referencia}
-                  onChange={(e) => setReferencia(e.target.value)}
-                  placeholder={selectedProduct.tipoFront === 2 ? 'Ej. 5512345678' : '10 dígitos'}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-sm font-mono focus:border-slate-900 focus:bg-white focus:outline-none"
+                  onBlur={() => setRefTouched(true)}
+                  onChange={(e) => {
+                    const nextVal = isServicePayment
+                      ? e.target.value.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 30)
+                      : e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setReferencia(nextVal);
+                    setRefTouched(true);
+                  }}
+                  placeholder={isServicePayment ? 'Ej. 987654321012' : 'Ej. 5512345678'}
+                  className={`h-11 w-full rounded-xl border bg-slate-50/50 px-3 text-sm font-mono focus:bg-white focus:outline-none ${
+                    !refTouched && referencia.length === 0
+                      ? 'border-slate-200 focus:border-slate-900'
+                      : refValidation.valid
+                        ? 'border-emerald-400 focus:border-emerald-600'
+                        : 'border-red-400 bg-red-50/30 focus:border-red-500'
+                  }`}
                 />
+                {(refTouched || referencia.length > 0) && (
+                  <p
+                    className={`mt-1 text-[11px] font-semibold ${
+                      refValidation.valid ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    {refValidation.valid ? refValidation.hint : refValidation.error}
+                  </p>
+                )}
               </div>
 
               {selectedProduct.tipoFront === 2 || selectedProduct.precio <= 0 ? (
@@ -984,23 +1063,112 @@ export const DashboardPage: React.FC = () => {
             <div className="mt-5 space-y-2">
               <button
                 type="button"
-                disabled={purchaseBusy}
+                disabled={purchaseBusy || !refValidation.valid}
                 onClick={() => executePurchase()}
-                className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {purchaseBusy ? 'Procesando pago...' : 'Confirmar y Pagar'}
               </button>
               {session?.faceIdEnabled && (
                 <button
                   type="button"
-                  disabled={purchaseBusy}
+                  disabled={purchaseBusy || !refValidation.valid}
                   onClick={() => setFacePayOpen(true)}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <ScanFace className="h-4 w-4 text-slate-900" />
                   Autorizar con Face ID
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ventana Emergente de Pago Exitoso */}
+      {successPopupTx && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-3xl bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600">
+              <CheckCircle2 className="h-8 w-8" />
+            </div>
+            <h3 className="mt-3 text-lg font-extrabold text-slate-900">
+              ¡Pago realizado con éxito!
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {successPopupTx.nombreServicio} • {successPopupTx.nombreProducto}
+            </p>
+            <p className="mt-3 text-3xl font-extrabold tracking-tight text-emerald-700 tabular-nums">
+              {formatMoney(successPopupTx.precio)}
+            </p>
+
+            <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Número / Referencia</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {successPopupTx.telefonoReferencia}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Folio</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono font-bold text-slate-900">
+                    {successPopupTx.folioProveedor || successPopupTx.randomString}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const f = successPopupTx.folioProveedor || successPopupTx.randomString;
+                      await navigator.clipboard?.writeText(f);
+                      setCopiedFolio(true);
+                      setTimeout(() => setCopiedFolio(false), 1500);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    {copiedFolio ? 'Copiado' : 'Copiar'}
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Autorización</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {successPopupTx.autorizacionProveedor || 'N/A'}
+                </span>
+              </div>
+              {successPopupTx.pinDigital && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">PIN digital</span>
+                  <span className="font-mono font-extrabold text-slate-900">
+                    {successPopupTx.pinDigital}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2">
+                <span className="font-semibold text-slate-600">Saldo restante</span>
+                <span className="font-extrabold text-emerald-700 tabular-nums">
+                  {formatMoney(successPopupTx.saldoRestante)}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-5 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessPopupTx(null);
+                  setTab('history');
+                }}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Ver historial
+              </button>
+              <button
+                type="button"
+                onClick={() => setSuccessPopupTx(null)}
+                className="h-11 flex-1 rounded-xl bg-slate-900 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                Listo
+              </button>
             </div>
           </div>
         </div>
