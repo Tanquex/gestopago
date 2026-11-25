@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/security/biometric_auth_service.dart';
@@ -9,6 +8,7 @@ import '../../../auth/presentation/cubit/auth_cubit.dart';
 import '../../../checkout/domain/entities/payment_result.dart';
 import '../../../checkout/presentation/cubit/checkout_cubit.dart';
 import '../../../checkout/presentation/pages/checkout_sheet.dart';
+import '../../../checkout/presentation/widgets/digital_receipt_dialog.dart';
 import '../../domain/entities/product.dart';
 import '../cubit/catalog_cubit.dart';
 
@@ -95,114 +95,8 @@ class _CatalogPageState extends State<CatalogPage> {
     );
 
     if (result != null && mounted) {
-      await _showSuccessDialog(result);
+      await DigitalReceiptDialog.show(context, result, showRemainingBalance: true);
     }
-  }
-
-  Future<void> _showSuccessDialog(PaymentResult res) async {
-    final folio = res.folioProveedor ?? res.randomString;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Icon(Icons.check_circle_rounded, size: 36, color: Color(0xFF059669)),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  '¡Pago realizado con éxito!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${res.nombreServicio} • ${res.nombreProducto}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _currency.format(res.precio),
-                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Color(0xFF059669)),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    children: [
-                      _ReceiptLine(label: 'Número / Ref.', value: res.telefonoReferencia),
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Folio', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(folio, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () {
-                                  Clipboard.setData(ClipboardData(text: folio));
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    const SnackBar(content: Text('Folio copiado')),
-                                  );
-                                },
-                                child: const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF475569)),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      _ReceiptLine(label: 'Autorización', value: res.autorizacionProveedor ?? 'N/A'),
-                      if (res.pinDigital != null) ...[
-                        const SizedBox(height: 6),
-                        _ReceiptLine(label: 'PIN Digital', value: res.pinDigital!),
-                      ],
-                      const Divider(height: 16),
-                      _ReceiptLine(
-                        label: 'Saldo restante',
-                        value: _currency.format(res.saldoRestante),
-                        valueColor: const Color(0xFF059669),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('Listo'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -549,35 +443,6 @@ class _ProductCard extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ReceiptLine extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color? valueColor;
-
-  const _ReceiptLine({required this.label, required this.value, this.valueColor});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: valueColor ?? const Color(0xFF0F172A),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

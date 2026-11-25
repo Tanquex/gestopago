@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../checkout/domain/entities/payment_result.dart';
+import '../../../checkout/presentation/widgets/digital_receipt_dialog.dart';
 import '../cubit/history_cubit.dart';
 
 class HistoryPage extends StatefulWidget {
@@ -25,97 +25,7 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   void _showDetail(PaymentResult tx) {
-    final folio = tx.folioProveedor ?? tx.randomString;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFCBD5E1),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.check_circle_rounded, color: Color(0xFF059669)),
-                ),
-                const SizedBox(width: 12),
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Comprobante Digital', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                    Text('Operación Exitosa', style: TextStyle(fontSize: 12, color: Color(0xFF059669), fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF6F7FB),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${tx.nombreServicio} • ${tx.nombreProducto}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                  const SizedBox(height: 6),
-                  Text(_currency.format(tx.precio), style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w800, fontSize: 22)),
-                  const Divider(height: 20, color: Color(0xFFE2E8F0)),
-                  Text('Referencia: ${tx.telefonoReferencia}', style: const TextStyle(fontSize: 13)),
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Folio: $folio', style: const TextStyle(fontSize: 13)),
-                      GestureDetector(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: folio));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Folio copiado')),
-                          );
-                        },
-                        child: const Icon(Icons.copy_rounded, size: 15, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text('Autorización: ${tx.autorizacionProveedor ?? "N/A"}', style: const TextStyle(fontSize: 13)),
-                  if (tx.fechaTransaccion != null) ...[
-                    const SizedBox(height: 4),
-                    Text('Fecha: ${_dateFmt.format(tx.fechaTransaccion!)}', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Listo')),
-          ],
-        ),
-      ),
-    );
+    DigitalReceiptDialog.show(context, tx);
   }
 
   @override

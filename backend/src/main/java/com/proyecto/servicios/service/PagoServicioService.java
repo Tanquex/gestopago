@@ -48,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -76,6 +77,7 @@ public class PagoServicioService {
     private static final String TELEFONO_TEST_SIN_SALDO = "6569153326";
     private static final int MAX_LONGITUD_MENSAJE = 250;
     private static final int MAX_LONGITUD_CODIGO = 20;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final CuentaRepository cuentaRepository;
     private final TransaccionServicioRepository transaccionRepository;
@@ -357,12 +359,14 @@ public class PagoServicioService {
 
         String horaLocal = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         Integer distribuidor = request.getDistribuidor() != null ? request.getDistribuidor() : defaultDistribuidor;
-        String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, randomString, distribuidor);
+        String upc = generarUpc10Digitos();
+        String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, upc, distribuidor);
         String signedBase64 = aesUtil.cifrarGestoPagoCbc(jsonPayload, aesSecretKey, aesIv);
 
         TransaccionServicio tx = transaccionRepository.save(TransaccionServicio.builder()
                 .cuenta(cuenta)
                 .randomString(randomString)
+                .upc(upc)
                 .idServicio(request.getIdServicio())
                 .idProducto(request.getIdProducto())
                 .precio(request.getPrecio())
@@ -482,7 +486,7 @@ public class PagoServicioService {
     private String construirPayloadPuntoRed(PagoServicioRequest request,
                                             ProductoDocument producto,
                                             String horaLocal,
-                                            String randomString,
+                                            String upc,
                                             Integer distribuidor) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("idProducto", request.getIdProducto());
@@ -490,7 +494,6 @@ public class PagoServicioService {
 
         Integer tipoFront = producto.getTipoFront() != null ? producto.getTipoFront() : 1;
         Integer idCat = producto.getIdCatTipoServicio();
-        String upc = randomString.length() <= 15 ? randomString : randomString.substring(0, 15);
 
         if (Integer.valueOf(2).equals(tipoFront)) {
             payload.put("telefono", "1111111111");
@@ -698,6 +701,7 @@ public class PagoServicioService {
         return PagoServicioResponseDto.builder()
                 .idTransaccion(tx.getId())
                 .randomString(tx.getRandomString())
+                .upc(resolverUpc(tx))
                 .numCuenta(enmascararCuenta(tx.getCuenta().getNumeroCuenta()))
                 .idServicio(tx.getIdServicio())
                 .idProducto(tx.getIdProducto())
@@ -786,6 +790,20 @@ public class PagoServicioService {
             return null;
         }
         return texto.length() <= maximo ? texto : texto.substring(0, maximo);
+    }
+
+    private String generarUpc10Digitos() {
+        long numero = 1_000_000_000L + (Math.abs(SECURE_RANDOM.nextLong()) % 9_000_000_000L);
+        return String.format("%010d", numero);
+    }
+
+    private String resolverUpc(TransaccionServicio tx) {
+        if (tx.getUpc() != null && tx.getUpc().matches("\\d{10}")) {
+            return tx.getUpc();
+        }
+        long base = tx.getId() != null ? tx.getId() : 1L;
+        long deterministic = 1_000_000_000L + (Math.abs(base * 7919L) % 9_000_000_000L);
+        return String.format("%010d", deterministic);
     }
 
     private String enmascararCuenta(String cuenta) {

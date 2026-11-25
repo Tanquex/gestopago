@@ -18,6 +18,7 @@ public class PagoServicioResponseDto {
 
     private Long idTransaccion;
     private String randomString;
+    private String upc;
     private String numCuenta;
     private Integer idServicio;
     private Integer idProducto;

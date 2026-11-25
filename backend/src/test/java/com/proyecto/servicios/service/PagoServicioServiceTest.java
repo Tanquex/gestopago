@@ -158,6 +158,9 @@ class PagoServicioServiceTest {
         assertEquals("01", respuesta.getCodigoProveedor());
         assertEquals("291437188", respuesta.getFolioProveedor());
         assertEquals("100024988", respuesta.getAutorizacionProveedor());
+        assertNotNull(respuesta.getUpc());
+        assertTrue(respuesta.getUpc().matches("\\d{10}"));
+        assertEquals(respuesta.getUpc(), guardada.get().getUpc());
         assertEquals(new BigDecimal("2400.00"), respuesta.getSaldoRestante());
         verify(cuentaRepository, times(1)).descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"));
     }

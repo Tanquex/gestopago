@@ -47,6 +47,7 @@ export interface ProductItem {
 export interface PaymentResult {
   idTransaccion: number;
   randomString: string;
+  upc?: string;
   numCuenta: string;
   idServicio: number;
   idProducto: number;

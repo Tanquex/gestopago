@@ -3,6 +3,7 @@ import 'package:equatable/equatable.dart';
 class PaymentResult extends Equatable {
   final int idTransaccion;
   final String randomString;
+  final String? upc;
   final String numCuenta;
   final int idServicio;
   final int idProducto;
@@ -23,6 +24,7 @@ class PaymentResult extends Equatable {
   const PaymentResult({
     required this.idTransaccion,
     required this.randomString,
+    this.upc,
     required this.numCuenta,
     required this.idServicio,
     required this.idProducto,

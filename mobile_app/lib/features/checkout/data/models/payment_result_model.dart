@@ -4,6 +4,7 @@ class PaymentResultModel extends PaymentResult {
   const PaymentResultModel({
     required super.idTransaccion,
     required super.randomString,
+    super.upc,
     required super.numCuenta,
     required super.idServicio,
     required super.idProducto,
@@ -26,6 +27,7 @@ class PaymentResultModel extends PaymentResult {
     return PaymentResultModel(
       idTransaccion: (json['idTransaccion'] as num?)?.toInt() ?? 0,
       randomString: json['randomString']?.toString() ?? '',
+      upc: json['upc']?.toString(),
       numCuenta: json['numCuenta']?.toString() ?? '',
       idServicio: (json['idServicio'] as num?)?.toInt() ?? 0,
       idProducto: (json['idProducto'] as num?)?.toInt() ?? 0,

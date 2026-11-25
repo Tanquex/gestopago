@@ -21,6 +21,7 @@ import {
 import { apiClient, sessionStorageUtil } from '../core/api/apiClient';
 import { encryptWithAntiReplay, sanitizeInput } from '../core/security/inCodeCrypto';
 import { PaymentResult, ProductItem, UserSession } from '../core/types';
+import { DigitalReceiptModal } from '../components/DigitalReceiptModal';
 import { FaceIdScannerModal } from '../components/FaceIdScannerModal';
 
 const CATEGORIES = [
@@ -69,7 +70,6 @@ export const DashboardPage: React.FC = () => {
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [detailTx, setDetailTx] = useState<PaymentResult | null>(null);
   const [successPopupTx, setSuccessPopupTx] = useState<PaymentResult | null>(null);
-  const [copiedFolio, setCopiedFolio] = useState(false);
   const [referencia, setReferencia] = useState('');
   const [refTouched, setRefTouched] = useState(false);
   const [monto, setMonto] = useState('');
@@ -1085,164 +1085,28 @@ export const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* Ventana Emergente de Pago Exitoso */}
+      {/* Ventana Emergente de Pago Exitoso (Comprobante Digital) */}
       {successPopupTx && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-3xl bg-white p-6 text-center shadow-2xl">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600">
-              <CheckCircle2 className="h-8 w-8" />
-            </div>
-            <h3 className="mt-3 text-lg font-extrabold text-slate-900">
-              ¡Pago realizado con éxito!
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {successPopupTx.nombreServicio} • {successPopupTx.nombreProducto}
-            </p>
-            <p className="mt-3 text-3xl font-extrabold tracking-tight text-emerald-700 tabular-nums">
-              {formatMoney(successPopupTx.precio)}
-            </p>
-
-            <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Número / Referencia</span>
-                <span className="font-mono font-bold text-slate-900">
-                  {successPopupTx.telefonoReferencia}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Folio</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-slate-900">
-                    {successPopupTx.folioProveedor || successPopupTx.randomString}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const f = successPopupTx.folioProveedor || successPopupTx.randomString;
-                      await navigator.clipboard?.writeText(f);
-                      setCopiedFolio(true);
-                      setTimeout(() => setCopiedFolio(false), 1500);
-                    }}
-                    className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    {copiedFolio ? 'Copiado' : 'Copiar'}
-                  </button>
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Autorización</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {successPopupTx.autorizacionProveedor || 'N/A'}
-                </span>
-              </div>
-              {successPopupTx.pinDigital && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">PIN digital</span>
-                  <span className="font-mono font-extrabold text-slate-900">
-                    {successPopupTx.pinDigital}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2">
-                <span className="font-semibold text-slate-600">Saldo restante</span>
-                <span className="font-extrabold text-emerald-700 tabular-nums">
-                  {formatMoney(successPopupTx.saldoRestante)}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-5 flex gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSuccessPopupTx(null);
-                  setTab('history');
-                }}
-                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Ver historial
-              </button>
-              <button
-                type="button"
-                onClick={() => setSuccessPopupTx(null)}
-                className="h-11 flex-1 rounded-xl bg-slate-900 text-xs font-bold text-white hover:bg-slate-800"
-              >
-                Listo
-              </button>
-            </div>
-          </div>
-        </div>
+        <DigitalReceiptModal
+          tx={successPopupTx}
+          mode="success"
+          clienteNombre={session?.nombreCliente}
+          onClose={() => setSuccessPopupTx(null)}
+          onViewHistory={() => {
+            setSuccessPopupTx(null);
+            setTab('history');
+          }}
+        />
       )}
 
-      {/* Modal Detalle Recibo */}
+      {/* Modal Detalle Recibo desde Historial */}
       {detailTx && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-emerald-700">
-                <CheckCircle2 className="h-5 w-5" />
-                <h3 className="text-base font-extrabold text-slate-900">Comprobante Digital</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailTx(null)}
-                className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs">
-              <p>
-                <span className="text-slate-500">Producto:</span>{' '}
-                <span className="font-bold text-slate-900">
-                  {detailTx.nombreServicio} — {detailTx.nombreProducto}
-                </span>
-              </p>
-              <p>
-                <span className="text-slate-500">Fecha:</span>{' '}
-                {detailTx.fechaTransaccion
-                  ? new Date(detailTx.fechaTransaccion).toLocaleString('es-MX')
-                  : '-'}
-              </p>
-              <p>
-                <span className="text-slate-500">Referencia:</span>{' '}
-                <span className="font-mono font-semibold">{detailTx.telefonoReferencia}</span>
-              </p>
-              <p>
-                <span className="text-slate-500">Folio proveedor:</span>{' '}
-                <span className="font-mono font-semibold">
-                  {detailTx.folioProveedor || detailTx.randomString}
-                </span>
-              </p>
-              <p>
-                <span className="text-slate-500">Autorización:</span>{' '}
-                <span className="font-mono font-semibold">
-                  {detailTx.autorizacionProveedor || 'N/A'}
-                </span>
-              </p>
-              <p>
-                <span className="text-slate-500">Importe:</span>{' '}
-                <span className="font-extrabold text-emerald-700 tabular-nums">
-                  {formatMoney(detailTx.precio)}
-                </span>
-              </p>
-              {detailTx.pinDigital && (
-                <p>
-                  <span className="text-slate-500">PIN digital:</span>{' '}
-                  <span className="font-mono font-bold text-slate-900">{detailTx.pinDigital}</span>
-                </p>
-              )}
-              {detailTx.leyendaCanje && <p className="text-slate-600">{detailTx.leyendaCanje}</p>}
-            </div>
-            <button
-              type="button"
-              onClick={() => setDetailTx(null)}
-              className="mt-4 h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white hover:bg-slate-800"
-            >
-              Listo
-            </button>
-          </div>
-        </div>
+        <DigitalReceiptModal
+          tx={detailTx}
+          mode="history"
+          clienteNombre={session?.nombreCliente}
+          onClose={() => setDetailTx(null)}
+        />
       )}
 
       <FaceIdScannerModal
