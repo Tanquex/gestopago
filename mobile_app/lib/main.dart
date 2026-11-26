@@ -180,7 +180,73 @@ class _AuthenticatedShell extends StatefulWidget {
 class _AuthenticatedShellState extends State<_AuthenticatedShell> {
   int _tabIndex = 0;
   bool _hideBalance = false;
+  bool _hasLocalBiometricKey = false;
+  String? _promptedSessionId;
   final _currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
+
+  @override
+  void initState() {
+    super.initState();
+    _checkMobileBiometricAndPrompt();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AuthenticatedShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session.sessionId != widget.session.sessionId ||
+        oldWidget.session.mobileBiometricEnabled != widget.session.mobileBiometricEnabled) {
+      _checkMobileBiometricAndPrompt();
+    }
+  }
+
+  Future<void> _checkMobileBiometricAndPrompt() async {
+    final supported = await widget.biometricService.isDeviceSupported();
+    final hasLocal = await widget.biometricService.hasLocalEnrolledKey(widget.session.correo);
+    if (!mounted) return;
+    setState(() => _hasLocalBiometricKey = hasLocal);
+
+    final isReadyOnThisPhone = widget.session.mobileBiometricEnabled && hasLocal;
+    if (supported && !isReadyOnThisPhone && _promptedSessionId != widget.session.sessionId) {
+      _promptedSessionId = widget.session.sessionId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: const Row(
+              children: [
+                Icon(Icons.fingerprint_rounded, color: Color(0xFF0F172A)),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '¿Activar Huella / Face ID?',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            content: const Text(
+              'Activa la biometría de este celular para iniciar sesión y confirmar pagos al instante, sin afectar tu Face ID en la web.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Ahora no'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _enrollFaceId();
+                },
+                child: const Text('Activar ahora'),
+              ),
+            ],
+          ),
+        );
+      });
+    }
+  }
 
   Future<void> _enrollFaceId() async {
     final descriptor = await FaceIdScannerSheet.show(
@@ -188,19 +254,21 @@ class _AuthenticatedShellState extends State<_AuthenticatedShell> {
       correo: widget.session.correo,
       biometricService: widget.biometricService,
       isEnrollment: true,
-      title: 'Vincular Face ID en tu cuenta',
+      title: 'Vincular Huella / Face ID',
     );
     if (descriptor != null && mounted) {
       await context.read<AuthCubit>().registerFaceId(descriptor);
       if (mounted) {
+        setState(() => _hasLocalBiometricKey = true);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Biometría vinculada correctamente.')),
+          const SnackBar(content: Text('Biometría móvil vinculada correctamente.')),
         );
       }
     }
   }
 
   Widget _buildWalletCard() {
+    final mobileBioActive = widget.session.mobileBiometricEnabled && _hasLocalBiometricKey;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       padding: const EdgeInsets.all(22),
@@ -312,32 +380,36 @@ class _AuthenticatedShellState extends State<_AuthenticatedShell> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: widget.session.faceIdEnabled
-                          ? const Color(0xFF10B981).withValues(alpha: 0.18)
-                          : Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.face_retouching_natural,
-                          size: 13,
-                          color: widget.session.faceIdEnabled ? const Color(0xFF6EE7B7) : Colors.white60,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          widget.session.faceIdEnabled ? 'Activo' : 'Sin Face ID',
-                          style: TextStyle(
-                            color: widget.session.faceIdEnabled ? const Color(0xFF6EE7B7) : Colors.white70,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: mobileBioActive ? null : _enrollFaceId,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: mobileBioActive
+                            ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.fingerprint_rounded,
+                            size: 13,
+                            color: mobileBioActive ? const Color(0xFF6EE7B7) : Colors.white60,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Text(
+                            mobileBioActive ? 'Biometría activa' : 'Activar huella',
+                            style: TextStyle(
+                              color: mobileBioActive ? const Color(0xFF6EE7B7) : Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -350,6 +422,7 @@ class _AuthenticatedShellState extends State<_AuthenticatedShell> {
   }
 
   Widget _buildSecurityTab() {
+    final mobileBioActive = widget.session.mobileBiometricEnabled && _hasLocalBiometricKey;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -371,14 +444,18 @@ class _AuthenticatedShellState extends State<_AuthenticatedShell> {
                   backgroundColor: Color(0xFFF1F5F9),
                   child: Icon(Icons.face_retouching_natural, color: Color(0xFF0F172A)),
                 ),
-                title: const Text('Biometría Hardware', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                title: const Text('Biometría Hardware (Móvil)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                 subtitle: Text(
-                  widget.session.faceIdEnabled ? 'Activa en este dispositivo' : 'Pendiente de vinculación',
+                  mobileBioActive
+                      ? 'Activa en este dispositivo'
+                      : widget.session.mobileBiometricEnabled
+                          ? 'Registrada en otro celular; vincúlala aquí'
+                          : 'Pendiente de vinculación',
                   style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
                 trailing: TextButton(
                   onPressed: _enrollFaceId,
-                  child: Text(widget.session.faceIdEnabled ? 'Actualizar' : 'Activar'),
+                  child: Text(mobileBioActive ? 'Actualizar' : 'Activar'),
                 ),
               ),
               const Divider(height: 1, indent: 18, endIndent: 18, color: Color(0xFFF1F5F9)),

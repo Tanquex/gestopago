@@ -88,6 +88,8 @@ export const LoginPage: React.FC = () => {
       saldoDisponible: Number(data.saldoDisponible || 0),
       sessionId: data.sessionId,
       faceIdEnabled: Boolean(data.faceIdEnabled),
+      webFaceIdEnabled: Boolean(data.webFaceIdEnabled),
+      mobileBiometricEnabled: Boolean(data.mobileBiometricEnabled),
     };
     sessionStorageUtil.setSession(session.token, session);
     navigate('/dashboard', { replace: true });
@@ -120,6 +122,8 @@ export const LoginPage: React.FC = () => {
         totpSecret: res.data.totpSecret,
         otpauthUri: res.data.otpauthUri,
         faceIdEnabled: Boolean(res.data.faceIdEnabled),
+        webFaceIdEnabled: Boolean(res.data.webFaceIdEnabled),
+        mobileBiometricEnabled: Boolean(res.data.mobileBiometricEnabled),
       });
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: Record<string, unknown> } };
@@ -188,7 +192,7 @@ export const LoginPage: React.FC = () => {
         deviceInfo: 'Web Portal (Face ID)',
         encryptedPayload,
       });
-      persistAndEnter({ ...res.data, faceIdEnabled: true });
+      persistAndEnter({ ...res.data, faceIdEnabled: true, webFaceIdEnabled: true });
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: Record<string, unknown> } };
       const status = axiosErr?.response?.status;
@@ -227,7 +231,7 @@ export const LoginPage: React.FC = () => {
         deviceInfo: 'Web Portal (Face ID)',
         encryptedPayload,
       });
-      persistAndEnter({ ...res.data, faceIdEnabled: true });
+      persistAndEnter({ ...res.data, faceIdEnabled: true, webFaceIdEnabled: true });
     } catch {
       setError('No se pudo cerrar la sesión anterior.');
     } finally {
@@ -408,7 +412,7 @@ export const LoginPage: React.FC = () => {
             {loading ? 'Validando en servidor...' : 'Validar 2FA y Entrar'}
           </button>
 
-          {challenge.faceIdEnabled && (
+          {challenge.webFaceIdEnabled && (
             <button
               type="button"
               onClick={() => {

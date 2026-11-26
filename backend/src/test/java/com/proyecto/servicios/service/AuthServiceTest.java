@@ -180,6 +180,8 @@ class AuthServiceTest {
         LoginResponse reg = authService.registrarFaceId("juan@test.com",
                 FaceIdRequest.builder().faceIdTemplate(enrolledFace).build());
         assertTrue(Boolean.TRUE.equals(reg.getFaceIdEnabled()));
+        assertTrue(Boolean.TRUE.equals(reg.getWebFaceIdEnabled()));
+        assertFalse(Boolean.TRUE.equals(reg.getMobileBiometricEnabled()));
         assertTrue(usuario.getFaceIdTemplate().startsWith("ENC_VEC128:"));
 
         assertThrows(CredencialesInvalidasException.class, () -> authService.loginConFaceId(
@@ -190,6 +192,51 @@ class AuthServiceTest {
                 FaceIdRequest.builder().correo("juan@test.com").faceIdTemplate(sameFaceSlightlyMoved).deviceInfo("Web Face ID").build());
         assertNotNull(login.getToken());
         assertEquals("Web Face ID", usuario.getActiveDeviceInfo());
+    }
+
+    @Test
+    @DisplayName("Face ID Web 128-D y Biometría Móvil HWBIO coexisten sin sobrescribirse")
+    void testWebFaceIdYBiometriaMovilCoexistenSinSobrescribirse() {
+        Usuario usuario = Usuario.builder().id(11L).correo("dual@test.com").activo(true).build();
+        String enrolledFace = buildVec128(0.18, -0.11);
+        String mobileHwKey = "HWBIO:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        when(usuarioRepository.findByCorreo("dual@test.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(passwordEncoder.encode(mobileHwKey)).thenReturn("$2a$10$mobileHash");
+        when(passwordEncoder.matches(mobileHwKey, "$2a$10$mobileHash")).thenReturn(true);
+
+        LoginResponse webReg = authService.registrarFaceId("dual@test.com",
+                FaceIdRequest.builder().faceIdTemplate(enrolledFace).build());
+        assertTrue(Boolean.TRUE.equals(webReg.getWebFaceIdEnabled()));
+        assertFalse(Boolean.TRUE.equals(webReg.getMobileBiometricEnabled()));
+
+        LoginResponse mobileReg = authService.registrarFaceId("dual@test.com",
+                FaceIdRequest.builder().faceIdTemplate(mobileHwKey).build());
+        assertTrue(Boolean.TRUE.equals(mobileReg.getWebFaceIdEnabled()));
+        assertTrue(Boolean.TRUE.equals(mobileReg.getMobileBiometricEnabled()));
+        assertNotNull(usuario.getFaceIdTemplate());
+        assertTrue(usuario.getFaceIdTemplate().startsWith("ENC_VEC128:"));
+        assertEquals("$2a$10$mobileHash", usuario.getMobileBiometricTemplate());
+
+        LoginResponse mobileLogin = authService.loginConFaceId(
+                FaceIdRequest.builder().correo("dual@test.com").faceIdTemplate(mobileHwKey).deviceInfo("Flutter Mobile").build());
+        assertNotNull(mobileLogin.getToken());
+        assertTrue(Boolean.TRUE.equals(mobileLogin.getWebFaceIdEnabled()));
+        assertTrue(Boolean.TRUE.equals(mobileLogin.getMobileBiometricEnabled()));
+
+        LoginResponse webLogin = authService.loginConFaceId(
+                FaceIdRequest.builder()
+                        .correo("dual@test.com")
+                        .faceIdTemplate(enrolledFace)
+                        .forceClosePreviousSession(true)
+                        .deviceInfo("Web Portal")
+                        .build());
+        assertNotNull(webLogin.getToken());
+
+        var avail = authService.verificarDisponibilidad("dual@test.com", null, null, null);
+        assertEquals(true, avail.get("webFaceIdEnabled"));
+        assertEquals(true, avail.get("mobileBiometricEnabled"));
     }
 
     @Test

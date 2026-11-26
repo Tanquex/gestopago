@@ -172,7 +172,9 @@ public class AuthService {
                 .clienteId(clienteId)
                 .nombreCliente(resolverNombreCliente(usuario))
                 .requires2fa(true)
-                .faceIdEnabled(Boolean.TRUE.equals(usuario.getFaceIdEnabled()))
+                .faceIdEnabled(isWebFaceIdActive(usuario) || isMobileBiometricActive(usuario))
+                .webFaceIdEnabled(isWebFaceIdActive(usuario))
+                .mobileBiometricEnabled(isMobileBiometricActive(usuario))
                 .totpSecret(usuario.getTotpSecret())
                 .otpauthUri(TotpUtil.buildOtpAuthUri("GestoPago", usuario.getCorreo(), usuario.getTotpSecret()))
                 .demoCurrentOtpHint(otpActual)
@@ -202,11 +204,24 @@ public class AuthService {
         boolean verificadoPorFaceId = false;
         if (Boolean.TRUE.equals(request.getUseFaceId())) {
             String faceIdProof = extraerFaceIdProof2fa(request);
-            if (!Boolean.TRUE.equals(usuario.getFaceIdEnabled()) || usuario.getFaceIdTemplate() == null) {
+            if (!Boolean.TRUE.equals(usuario.getFaceIdEnabled())
+                    || (!hasWebFaceId(usuario) && !hasMobileBiometric(usuario))) {
                 throw new CredencialesInvalidasException("Face ID no está registrado para este usuario.");
             }
-            if (!FaceBiometricMatcher.matches(
-                    faceIdProof, usuario.getFaceIdTemplate(), aesUtil, aesSecretKey, aesIv, passwordEncoder)) {
+            if (FaceBiometricMatcher.isWebFaceTemplate(faceIdProof) && !hasWebFaceId(usuario)) {
+                throw new CredencialesInvalidasException("Face ID web no está registrado para este usuario.");
+            }
+            if (FaceBiometricMatcher.isMobileHardwareTemplate(faceIdProof) && !hasMobileBiometric(usuario)) {
+                throw new CredencialesInvalidasException("La biometría móvil no está registrada para este usuario.");
+            }
+            if (!FaceBiometricMatcher.matchesUserTemplates(
+                    faceIdProof,
+                    usuario.getFaceIdTemplate(),
+                    usuario.getMobileBiometricTemplate(),
+                    aesUtil,
+                    aesSecretKey,
+                    aesIv,
+                    passwordEncoder)) {
                 registrarIntentoFallido(usuario);
                 throw new CredencialesInvalidasException("El rostro no coincide con el perfil biométrico registrado.");
             }
@@ -238,14 +253,20 @@ public class AuthService {
         String template = extraerTemplateFaceId(request, correoAutenticado);
         String encoded = FaceBiometricMatcher.encodeForStorage(
                 template, aesUtil, aesSecretKey, aesIv, passwordEncoder);
-        usuario.setFaceIdTemplate(encoded);
+        if (FaceBiometricMatcher.isWebFaceTemplate(template)) {
+            usuario.setFaceIdTemplate(encoded);
+        } else {
+            usuario.setMobileBiometricTemplate(encoded);
+        }
         usuario.setFaceIdEnabled(true);
         usuarioRepository.save(usuario);
 
         return LoginResponse.builder()
                 .correo(usuario.getCorreo())
                 .faceIdEnabled(true)
-                .mensaje("Face ID biométrico real registrado y vinculado en el servidor.")
+                .webFaceIdEnabled(isWebFaceIdActive(usuario))
+                .mobileBiometricEnabled(isMobileBiometricActive(usuario))
+                .mensaje("Biometría real registrada y vinculada de forma independiente en el servidor.")
                 .build();
     }
 
@@ -282,8 +303,17 @@ public class AuthService {
 
         if (!Boolean.TRUE.equals(usuario.getActivo())
                 || !Boolean.TRUE.equals(usuario.getFaceIdEnabled())
-                || usuario.getFaceIdTemplate() == null) {
+                || (!hasWebFaceId(usuario) && !hasMobileBiometric(usuario))) {
             throw new CredencialesInvalidasException("Face ID no está habilitado para esta cuenta.");
+        }
+
+        if (FaceBiometricMatcher.isWebFaceTemplate(template) && !hasWebFaceId(usuario)) {
+            throw new CredencialesInvalidasException(
+                    "Face ID web no está registrado para esta cuenta. Inicia sesión con contraseña para activarlo.");
+        }
+        if (FaceBiometricMatcher.isMobileHardwareTemplate(template) && !hasMobileBiometric(usuario)) {
+            throw new CredencialesInvalidasException(
+                    "La biometría móvil no está registrada para esta cuenta. Inicia sesión con contraseña para activarla.");
         }
 
         if (usuario.getLockoutUntil() != null && usuario.getLockoutUntil().isAfter(LocalDateTime.now())) {
@@ -291,8 +321,14 @@ public class AuthService {
                     "Cuenta bloqueada temporalmente por intentos biométricos fallidos.");
         }
 
-        if (!FaceBiometricMatcher.matches(
-                template, usuario.getFaceIdTemplate(), aesUtil, aesSecretKey, aesIv, passwordEncoder)) {
+        if (!FaceBiometricMatcher.matchesUserTemplates(
+                template,
+                usuario.getFaceIdTemplate(),
+                usuario.getMobileBiometricTemplate(),
+                aesUtil,
+                aesSecretKey,
+                aesIv,
+                passwordEncoder)) {
             registrarIntentoFallido(usuario);
             throw new CredencialesInvalidasException("Rostro no reconocido. La muestra biométrica no coincide con el perfil registrado.");
         }
@@ -318,6 +354,8 @@ public class AuthService {
                 .orElseThrow(() -> new CredencialesInvalidasException(MSG_CREDENCIALES_INVALIDAS));
         Long clienteId = usuario.getCliente() != null ? usuario.getCliente().getId() : null;
         Cuenta cuenta = resolverCuentaPrincipal(clienteId);
+        boolean webFace = isWebFaceIdActive(usuario);
+        boolean mobileBio = isMobileBiometricActive(usuario);
         return SessionStatusResponse.builder()
                 .active(usuario.getActiveSessionId() != null)
                 .correo(usuario.getCorreo())
@@ -328,7 +366,9 @@ public class AuthService {
                 .activeDevice(usuario.getActiveDeviceInfo())
                 .sessionId(usuario.getActiveSessionId())
                 .activeSince(usuario.getActiveSessionAt())
-                .faceIdEnabled(Boolean.TRUE.equals(usuario.getFaceIdEnabled()))
+                .faceIdEnabled(webFace || mobileBio)
+                .webFaceIdEnabled(webFace)
+                .mobileBiometricEnabled(mobileBio)
                 .build();
     }
 
@@ -346,6 +386,7 @@ public class AuthService {
         boolean telefonoDisponible = true;
         boolean faceIdEnabled = false;
         boolean webFaceIdEnabled = false;
+        boolean mobileBiometricEnabled = false;
         String mensaje = null;
 
         if (correo != null && !correo.isBlank()) {
@@ -354,9 +395,9 @@ public class AuthService {
             correoDisponible = existingUser.isEmpty() && !usuarioRepository.existsByCorreo(clean) && !clienteRepository.existsByCorreo(clean);
             if (existingUser.isPresent()) {
                 Usuario u = existingUser.get();
-                String tpl = u.getFaceIdTemplate();
-                faceIdEnabled = Boolean.TRUE.equals(u.getFaceIdEnabled()) && tpl != null && !tpl.isBlank();
-                webFaceIdEnabled = faceIdEnabled && tpl.startsWith("ENC_VEC128:");
+                webFaceIdEnabled = isWebFaceIdActive(u);
+                mobileBiometricEnabled = isMobileBiometricActive(u);
+                faceIdEnabled = webFaceIdEnabled || mobileBiometricEnabled;
             }
             if (!correoDisponible) {
                 mensaje = "Este correo electrónico ya se encuentra registrado.";
@@ -390,6 +431,7 @@ public class AuthService {
         result.put("telefonoDisponible", telefonoDisponible);
         result.put("faceIdEnabled", faceIdEnabled);
         result.put("webFaceIdEnabled", webFaceIdEnabled);
+        result.put("mobileBiometricEnabled", mobileBiometricEnabled);
         result.put("disponible", correoDisponible && curpDisponible && rfcDisponible && telefonoDisponible);
         if (mensaje != null) {
             result.put("mensaje", mensaje);
@@ -536,6 +578,9 @@ public class AuthService {
                 jwtProperties.getExpirationSeconds()
         );
 
+        boolean webFace = isWebFaceIdActive(usuario);
+        boolean mobileBio = isMobileBiometricActive(usuario);
+
         log.info("Sesión definitiva RS256 emitida para {} en {}", usuario.getCorreo(), usuario.getActiveDeviceInfo());
         return LoginResponse.builder()
                 .token(token)
@@ -546,7 +591,9 @@ public class AuthService {
                 .numCuenta(numCuenta)
                 .saldoDisponible(saldo)
                 .requires2fa(false)
-                .faceIdEnabled(Boolean.TRUE.equals(usuario.getFaceIdEnabled()))
+                .faceIdEnabled(webFace || mobileBio)
+                .webFaceIdEnabled(webFace)
+                .mobileBiometricEnabled(mobileBio)
                 .sessionId(sessionId)
                 .mensaje("Autenticación multifactor completada exitosamente")
                 .build();
@@ -686,6 +733,26 @@ public class AuthService {
             return usuario.getCorreo();
         }
         return (usuario.getCliente().getNombre() + " " + Optional.ofNullable(usuario.getCliente().getApellidoPaterno()).orElse("")).trim();
+    }
+
+    private boolean hasWebFaceId(Usuario usuario) {
+        return FaceBiometricMatcher.isStoredWebFaceTemplate(usuario.getFaceIdTemplate());
+    }
+
+    private boolean hasMobileBiometric(Usuario usuario) {
+        if (usuario.getMobileBiometricTemplate() != null && !usuario.getMobileBiometricTemplate().isBlank()) {
+            return true;
+        }
+        String legacy = usuario.getFaceIdTemplate();
+        return legacy != null && !legacy.isBlank() && !FaceBiometricMatcher.isStoredWebFaceTemplate(legacy);
+    }
+
+    private boolean isWebFaceIdActive(Usuario usuario) {
+        return Boolean.TRUE.equals(usuario.getFaceIdEnabled()) && hasWebFaceId(usuario);
+    }
+
+    private boolean isMobileBiometricActive(Usuario usuario) {
+        return Boolean.TRUE.equals(usuario.getFaceIdEnabled()) && hasMobileBiometric(usuario);
     }
 
     private String textoDispositivo(String deviceInfo) {

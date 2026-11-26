@@ -413,10 +413,10 @@ public class PagoServicioService {
 
         boolean autorizadoPorFaceId = request.getFaceIdProof() != null && !request.getFaceIdProof().isBlank()
                 && Boolean.TRUE.equals(usuario.getFaceIdEnabled())
-                && usuario.getFaceIdTemplate() != null
-                && FaceBiometricMatcher.matches(
+                && FaceBiometricMatcher.matchesUserTemplates(
                         request.getFaceIdProof().trim(),
                         usuario.getFaceIdTemplate(),
+                        usuario.getMobileBiometricTemplate(),
                         aesUtil,
                         aesSecretKey,
                         aesIv,

@@ -9,6 +9,8 @@ class UserSession extends Equatable {
   final double saldoDisponible;
   final String sessionId;
   final bool faceIdEnabled;
+  final bool webFaceIdEnabled;
+  final bool mobileBiometricEnabled;
 
   const UserSession({
     required this.token,
@@ -19,9 +21,16 @@ class UserSession extends Equatable {
     required this.saldoDisponible,
     required this.sessionId,
     required this.faceIdEnabled,
+    this.webFaceIdEnabled = false,
+    this.mobileBiometricEnabled = false,
   });
 
-  UserSession copyWith({double? saldoDisponible, bool? faceIdEnabled}) {
+  UserSession copyWith({
+    double? saldoDisponible,
+    bool? faceIdEnabled,
+    bool? webFaceIdEnabled,
+    bool? mobileBiometricEnabled,
+  }) {
     return UserSession(
       token: token,
       correo: correo,
@@ -31,11 +40,23 @@ class UserSession extends Equatable {
       saldoDisponible: saldoDisponible ?? this.saldoDisponible,
       sessionId: sessionId,
       faceIdEnabled: faceIdEnabled ?? this.faceIdEnabled,
+      webFaceIdEnabled: webFaceIdEnabled ?? this.webFaceIdEnabled,
+      mobileBiometricEnabled: mobileBiometricEnabled ?? this.mobileBiometricEnabled,
     );
   }
 
   @override
-  List<Object?> get props => [token, correo, clienteId, numCuenta, saldoDisponible, sessionId, faceIdEnabled];
+  List<Object?> get props => [
+        token,
+        correo,
+        clienteId,
+        numCuenta,
+        saldoDisponible,
+        sessionId,
+        faceIdEnabled,
+        webFaceIdEnabled,
+        mobileBiometricEnabled,
+      ];
 }
 
 class PreAuthChallenge extends Equatable {
@@ -45,6 +66,8 @@ class PreAuthChallenge extends Equatable {
   final String? otpauthUri;
   final String? demoCurrentOtpHint;
   final bool faceIdEnabled;
+  final bool webFaceIdEnabled;
+  final bool mobileBiometricEnabled;
 
   const PreAuthChallenge({
     required this.preAuthToken,
@@ -53,10 +76,20 @@ class PreAuthChallenge extends Equatable {
     this.otpauthUri,
     this.demoCurrentOtpHint,
     required this.faceIdEnabled,
+    this.webFaceIdEnabled = false,
+    this.mobileBiometricEnabled = false,
   });
 
   @override
-  List<Object?> get props => [preAuthToken, correo, totpSecret, demoCurrentOtpHint, faceIdEnabled];
+  List<Object?> get props => [
+        preAuthToken,
+        correo,
+        totpSecret,
+        demoCurrentOtpHint,
+        faceIdEnabled,
+        webFaceIdEnabled,
+        mobileBiometricEnabled,
+      ];
 }
 
 class RegistrationResult extends Equatable {

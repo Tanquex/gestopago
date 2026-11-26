@@ -67,6 +67,9 @@ public class Usuario {
     @Column(name = "face_id_template", columnDefinition = "TEXT")
     private String faceIdTemplate;
 
+    @Column(name = "mobile_biometric_template", columnDefinition = "TEXT")
+    private String mobileBiometricTemplate;
+
     @Column(name = "face_id_enabled", nullable = false)
     @Builder.Default
     private Boolean faceIdEnabled = false;

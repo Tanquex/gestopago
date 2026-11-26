@@ -24,6 +24,7 @@ class AuthRequires2fa extends AuthState {
 class AuthSessionConflict extends AuthState {
   final String correo;
   final String password;
+  final String? faceIdTemplate;
   final String activeDevice;
   final String? activeSince;
   final String message;
@@ -31,13 +32,14 @@ class AuthSessionConflict extends AuthState {
   const AuthSessionConflict({
     required this.correo,
     required this.password,
+    this.faceIdTemplate,
     required this.activeDevice,
     this.activeSince,
     required this.message,
   });
 
   @override
-  List<Object?> get props => [correo, activeDevice, message];
+  List<Object?> get props => [correo, faceIdTemplate, activeDevice, message];
 }
 
 class AuthAuthenticated extends AuthState {
@@ -175,6 +177,7 @@ class AuthCubit extends Cubit<AuthState> {
       emit(AuthSessionConflict(
         correo: correo,
         password: '',
+        faceIdTemplate: faceIdTemplate,
         activeDevice: e.activeDevice,
         activeSince: e.activeSince,
         message: e.message,
@@ -190,7 +193,10 @@ class AuthCubit extends Cubit<AuthState> {
     final current = state;
     if (current is! AuthAuthenticated) return;
     await _repo.registerFaceId(faceIdTemplate);
-    emit(AuthAuthenticated(current.session.copyWith(faceIdEnabled: true)));
+    emit(AuthAuthenticated(current.session.copyWith(
+      faceIdEnabled: true,
+      mobileBiometricEnabled: true,
+    )));
   }
 
   Future<void> register(Map<String, dynamic> payload) async {

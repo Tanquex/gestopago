@@ -44,6 +44,10 @@ class AuthRepositoryImpl implements AuthRepository {
         otpauthUri: data['otpauthUri']?.toString(),
         demoCurrentOtpHint: data['demoCurrentOtpHint']?.toString(),
         faceIdEnabled: data['faceIdEnabled'] == true,
+        webFaceIdEnabled: data['webFaceIdEnabled'] == true,
+        mobileBiometricEnabled: data.containsKey('mobileBiometricEnabled')
+            ? data['mobileBiometricEnabled'] == true
+            : data['faceIdEnabled'] == true,
       );
     } on DioException catch (e) {
       throw _client.mapDioError(e);
@@ -266,6 +270,10 @@ class AuthRepositoryImpl implements AuthRepository {
         saldoDisponible: (data['saldoDisponible'] as num?)?.toDouble() ?? 0.0,
         sessionId: data['sessionId']?.toString() ?? '',
         faceIdEnabled: data['faceIdEnabled'] == true,
+        webFaceIdEnabled: data['webFaceIdEnabled'] == true,
+        mobileBiometricEnabled: data.containsKey('mobileBiometricEnabled')
+            ? data['mobileBiometricEnabled'] == true
+            : data['faceIdEnabled'] == true,
       );
     } on DioException catch (e) {
       await _storage.clearSession();
@@ -306,6 +314,10 @@ class AuthRepositoryImpl implements AuthRepository {
       saldoDisponible: (data['saldoDisponible'] as num?)?.toDouble() ?? 0.0,
       sessionId: sessionId,
       faceIdEnabled: data['faceIdEnabled'] == true,
+      webFaceIdEnabled: data['webFaceIdEnabled'] == true,
+      mobileBiometricEnabled: data.containsKey('mobileBiometricEnabled')
+          ? data['mobileBiometricEnabled'] == true
+          : data['faceIdEnabled'] == true,
     );
   }
 }

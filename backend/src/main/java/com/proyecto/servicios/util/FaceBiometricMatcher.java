@@ -59,6 +59,43 @@ public final class FaceBiometricMatcher {
         return passwordEncoder.encode(trimmed);
     }
 
+    public static boolean isWebFaceTemplate(String raw) {
+        return raw != null && raw.trim().startsWith(PREFIX_VEC128);
+    }
+
+    public static boolean isStoredWebFaceTemplate(String stored) {
+        return stored != null && stored.startsWith(PREFIX_ENC_VEC128);
+    }
+
+    public static boolean isMobileHardwareTemplate(String raw) {
+        return raw != null && raw.trim().startsWith(PREFIX_HWBIO);
+    }
+
+    public static boolean matchesUserTemplates(String candidateRaw,
+                                               String webFaceTemplate,
+                                               String mobileBiometricTemplate,
+                                               AesEncryptionUtil aesUtil,
+                                               String aesSecretKey,
+                                               String aesIv,
+                                               PasswordEncoder passwordEncoder) {
+        if (candidateRaw == null || candidateRaw.isBlank()) {
+            return false;
+        }
+        if (isWebFaceTemplate(candidateRaw)) {
+            return matches(candidateRaw, webFaceTemplate, aesUtil, aesSecretKey, aesIv, passwordEncoder);
+        }
+        if (isMobileHardwareTemplate(candidateRaw)) {
+            if (mobileBiometricTemplate != null && !mobileBiometricTemplate.isBlank()) {
+                return matches(candidateRaw, mobileBiometricTemplate, aesUtil, aesSecretKey, aesIv, passwordEncoder);
+            }
+            if (webFaceTemplate != null && !isStoredWebFaceTemplate(webFaceTemplate)) {
+                return matches(candidateRaw, webFaceTemplate, aesUtil, aesSecretKey, aesIv, passwordEncoder);
+            }
+            return false;
+        }
+        return false;
+    }
+
     public static boolean matches(String candidateRaw,
                                   String storedTemplate,
                                   AesEncryptionUtil aesUtil,

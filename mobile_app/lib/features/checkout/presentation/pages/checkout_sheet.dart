@@ -80,7 +80,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   }
 
   Future<void> _checkBiometricAvailability() async {
-    if (!widget.session.faceIdEnabled) return;
+    if (!widget.session.mobileBiometricEnabled) return;
     final hasLocal = await widget.biometricService.hasLocalEnrolledKey(widget.session.correo);
     if (mounted && hasLocal) {
       setState(() => _canUseBiometric = true);

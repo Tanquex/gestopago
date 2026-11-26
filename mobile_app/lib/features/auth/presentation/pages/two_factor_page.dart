@@ -79,7 +79,7 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final showBioButton = widget.challenge.faceIdEnabled && _hasLocalBiometric;
+    final showBioButton = widget.challenge.mobileBiometricEnabled && _hasLocalBiometric;
 
     return Scaffold(
       appBar: AppBar(

@@ -45,8 +45,19 @@ class _LoginPageState extends State<LoginPage> {
       }
       return;
     }
+    final authCubit = context.read<AuthCubit>();
     _emailDebounce = Timer(const Duration(milliseconds: 220), () async {
-      final hasBio = await widget.biometricService.hasLocalEnrolledKey(email);
+      var hasBio = await widget.biometricService.hasLocalEnrolledKey(email);
+      if (hasBio) {
+        try {
+          final avail = await authCubit.checkAvailability(correo: email);
+          if (avail.containsKey('mobileBiometricEnabled')) {
+            hasBio = avail['mobileBiometricEnabled'] == true;
+          }
+        } catch (_) {
+          // Conserva estado local si no hay conectividad en este instante
+        }
+      }
       if (!mounted || _emailCtrl.text.trim().toLowerCase() != email) return;
       setState(() {
         _hasLocalBiometric = hasBio;
@@ -110,12 +121,21 @@ class _LoginPageState extends State<LoginPage> {
                   FilledButton(
                     onPressed: () {
                       Navigator.of(ctx).pop();
-                      context.read<AuthCubit>().login(
-                            correo: state.correo,
-                            password: state.password,
-                            forceClosePreviousSession: true,
-                            deviceInfo: 'Flutter Mobile App',
-                          );
+                      if (state.faceIdTemplate != null && state.faceIdTemplate!.isNotEmpty) {
+                        context.read<AuthCubit>().loginWithFaceId(
+                              correo: state.correo,
+                              faceIdTemplate: state.faceIdTemplate!,
+                              forceClosePreviousSession: true,
+                              deviceInfo: 'Flutter Face ID',
+                            );
+                      } else {
+                        context.read<AuthCubit>().login(
+                              correo: state.correo,
+                              password: state.password,
+                              forceClosePreviousSession: true,
+                              deviceInfo: 'Flutter Mobile App',
+                            );
+                      }
                     },
                     child: const Text('Cerrar anterior y entrar'),
                   ),

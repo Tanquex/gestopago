@@ -24,4 +24,6 @@ public class SessionStatusResponse {
     private String sessionId;
     private LocalDateTime activeSince;
     private boolean faceIdEnabled;
+    private boolean webFaceIdEnabled;
+    private boolean mobileBiometricEnabled;
 }

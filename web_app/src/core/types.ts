@@ -7,6 +7,8 @@ export interface UserSession {
   saldoDisponible: number;
   sessionId: string;
   faceIdEnabled: boolean;
+  webFaceIdEnabled?: boolean;
+  mobileBiometricEnabled?: boolean;
 }
 
 export interface PreAuthChallenge {
@@ -16,6 +18,8 @@ export interface PreAuthChallenge {
   otpauthUri?: string;
   demoCurrentOtpHint?: string;
   faceIdEnabled: boolean;
+  webFaceIdEnabled?: boolean;
+  mobileBiometricEnabled?: boolean;
 }
 
 export interface RegisterResponse {

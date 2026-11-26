@@ -46,6 +46,12 @@ public class LoginResponse {
     @Schema(example = "false")
     private Boolean faceIdEnabled;
 
+    @Schema(example = "false")
+    private Boolean webFaceIdEnabled;
+
+    @Schema(example = "false")
+    private Boolean mobileBiometricEnabled;
+
     @Schema(example = "otpauth://totp/GestoPago:demo@gestopago.com?secret=JBSWY3DPEHPK3PXP...")
     private String otpauthUri;
 
