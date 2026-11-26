@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/security/biometric_auth_service.dart';
 import '../../../../core/widgets/face_id_scanner_sheet.dart';
+import '../../../../core/widgets/totp_setup_card.dart';
 import '../../domain/entities/user_session.dart';
 import '../cubit/auth_cubit.dart';
 
@@ -23,6 +24,20 @@ class TwoFactorPage extends StatefulWidget {
 class _TwoFactorPageState extends State<TwoFactorPage> {
   final _otpCtrl = TextEditingController();
   bool _showKey = false;
+  bool _hasLocalBiometric = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLocalBio();
+  }
+
+  Future<void> _checkLocalBio() async {
+    final hasLocal = await widget.biometricService.hasLocalEnrolledKey(widget.challenge.correo);
+    if (mounted) {
+      setState(() => _hasLocalBiometric = hasLocal);
+    }
+  }
 
   @override
   void dispose() {
@@ -50,7 +65,7 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
       context,
       correo: widget.challenge.correo,
       biometricService: widget.biometricService,
-      title: 'Confirmar 2FA con Face ID',
+      title: 'Confirmar 2FA Biométrico',
     );
     if (descriptor != null && mounted) {
       context.read<AuthCubit>().verify2fa(
@@ -64,6 +79,8 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showBioButton = widget.challenge.faceIdEnabled && _hasLocalBiometric;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Verificación 2FA', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
@@ -134,12 +151,12 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
                                       )
                                     : const Text('Validar y Entrar'),
                               ),
-                              if (widget.challenge.faceIdEnabled) ...[
+                              if (showBioButton) ...[
                                 const SizedBox(height: 10),
                                 OutlinedButton.icon(
                                   onPressed: loading ? null : _verifyWithFaceId,
-                                  icon: const Icon(Icons.face_retouching_natural, size: 20),
-                                  label: const Text('Confirmar con Face ID'),
+                                  icon: const Icon(Icons.fingerprint_rounded, size: 20),
+                                  label: const Text('Confirmar con Biometría / Face ID'),
                                 ),
                               ],
                             ],
@@ -151,38 +168,18 @@ class _TwoFactorPageState extends State<TwoFactorPage> {
                         TextButton(
                           onPressed: () => setState(() => _showKey = !_showKey),
                           child: Text(
-                            _showKey ? 'Ocultar clave de configuración' : '¿Primera vez? Ver clave Base32',
-                            style: const TextStyle(fontSize: 12),
+                            _showKey ? 'Ocultar QR y configuración' : '¿Primera vez? Ver QR y vincular App 2FA',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        if (_showKey)
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
-                            ),
-                            child: Column(
-                              children: [
-                                SelectableText(
-                                  widget.challenge.totpSecret!,
-                                  style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.5),
-                                ),
-                                const SizedBox(height: 6),
-                                TextButton.icon(
-                                  onPressed: () {
-                                    Clipboard.setData(ClipboardData(text: widget.challenge.totpSecret!));
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Clave copiada al portapapeles')),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.copy, size: 15),
-                                  label: const Text('Copiar'),
-                                ),
-                              ],
-                            ),
+                        if (_showKey) ...[
+                          const SizedBox(height: 6),
+                          TotpSetupCard(
+                            correo: widget.challenge.correo,
+                            totpSecret: widget.challenge.totpSecret!,
+                            otpauthUri: widget.challenge.otpauthUri,
                           ),
+                        ],
                       ],
                     ],
                   ),

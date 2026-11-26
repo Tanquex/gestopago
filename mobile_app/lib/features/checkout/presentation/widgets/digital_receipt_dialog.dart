@@ -149,6 +149,10 @@ class DigitalReceiptDialog extends StatelessWidget {
                       ),
                       child: Column(
                         children: [
+                          _ReceiptRow(label: 'Servicio', value: tx.nombreServicio),
+                          const SizedBox(height: 8),
+                          _ReceiptRow(label: 'Producto', value: tx.nombreProducto),
+                          const SizedBox(height: 8),
                           _ReceiptRow(label: 'Cuenta origen', value: tx.numCuenta, mono: true),
                           const SizedBox(height: 8),
                           _ReceiptRow(label: 'Número / Ref.', value: tx.telefonoReferencia, mono: true),

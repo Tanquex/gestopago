@@ -69,6 +69,14 @@ export const RecoverAccessPage: React.FC = () => {
           <div className="flex justify-center">
             <QrCodeBox value={result.otpauthUri} size={168} />
           </div>
+          {result.otpauthUri && (
+            <a
+              href={result.otpauthUri}
+              className="inline-flex h-9 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-900 hover:bg-slate-50"
+            >
+              Vincular automáticamente en App 2FA
+            </a>
+          )}
           <p className="rounded-xl border border-slate-200 bg-slate-50 py-2 font-mono text-xs font-bold text-slate-900 select-all">
             {result.totpSecret}
           </p>

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/security/biometric_auth_service.dart';
@@ -20,12 +21,38 @@ class _LoginPageState extends State<LoginPage> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _obscure = true;
+  bool _hasLocalBiometric = false;
+  bool _useBiometricMode = false;
+  Timer? _emailDebounce;
 
   @override
   void dispose() {
+    _emailDebounce?.cancel();
     _emailCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
+  }
+
+  void _onEmailChanged(String value) {
+    _emailDebounce?.cancel();
+    final email = value.trim().toLowerCase();
+    if (email.isEmpty || !email.contains('@')) {
+      if (_hasLocalBiometric || _useBiometricMode) {
+        setState(() {
+          _hasLocalBiometric = false;
+          _useBiometricMode = false;
+        });
+      }
+      return;
+    }
+    _emailDebounce = Timer(const Duration(milliseconds: 220), () async {
+      final hasBio = await widget.biometricService.hasLocalEnrolledKey(email);
+      if (!mounted || _emailCtrl.text.trim().toLowerCase() != email) return;
+      setState(() {
+        _hasLocalBiometric = hasBio;
+        if (!hasBio) _useBiometricMode = false;
+      });
+    });
   }
 
   void _submit({bool forceClose = false}) {
@@ -42,7 +69,7 @@ class _LoginPageState extends State<LoginPage> {
     final email = _emailCtrl.text.trim();
     if (email.isEmpty || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ingresa tu correo electrónico antes de validar con Face ID.')),
+        const SnackBar(content: Text('Ingresa tu correo electrónico antes de validar con biometría.')),
       );
       return;
     }
@@ -50,7 +77,7 @@ class _LoginPageState extends State<LoginPage> {
       context,
       correo: email,
       biometricService: widget.biometricService,
-      title: 'Iniciar Sesión con Face ID',
+      title: 'Iniciar Sesión Biométrica',
     );
     if (descriptor != null && mounted) {
       context.read<AuthCubit>().loginWithFaceId(
@@ -173,6 +200,7 @@ class _LoginPageState extends State<LoginPage> {
                               TextFormField(
                                 controller: _emailCtrl,
                                 keyboardType: TextInputType.emailAddress,
+                                onChanged: _onEmailChanged,
                                 decoration: const InputDecoration(
                                   labelText: 'Correo electrónico',
                                   prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
@@ -180,21 +208,44 @@ class _LoginPageState extends State<LoginPage> {
                                 validator: (v) =>
                                     (v == null || !v.contains('@')) ? 'Ingresa un correo válido' : null,
                               ),
-                              const SizedBox(height: 14),
-                              TextFormField(
-                                controller: _passCtrl,
-                                obscureText: _obscure,
-                                decoration: InputDecoration(
-                                  labelText: 'Contraseña',
-                                  prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                                  suffixIcon: IconButton(
-                                    icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
-                                    onPressed: () => setState(() => _obscure = !_obscure),
-                                  ),
+                              if (_hasLocalBiometric) ...[
+                                const SizedBox(height: 14),
+                                SegmentedButton<bool>(
+                                  segments: const [
+                                    ButtonSegment<bool>(
+                                      value: false,
+                                      icon: Icon(Icons.lock_outline_rounded, size: 16),
+                                      label: Text('Contraseña'),
+                                    ),
+                                    ButtonSegment<bool>(
+                                      value: true,
+                                      icon: Icon(Icons.fingerprint_rounded, size: 16),
+                                      label: Text('Biometría / Face ID'),
+                                    ),
+                                  ],
+                                  selected: {_useBiometricMode},
+                                  onSelectionChanged: (sel) {
+                                    setState(() => _useBiometricMode = sel.first);
+                                  },
                                 ),
-                                validator: (v) =>
-                                    (v == null || v.length < 6) ? 'Contraseña requerida' : null,
-                              ),
+                              ],
+                              if (!_useBiometricMode) ...[
+                                const SizedBox(height: 14),
+                                TextFormField(
+                                  controller: _passCtrl,
+                                  obscureText: _obscure,
+                                  decoration: InputDecoration(
+                                    labelText: 'Contraseña',
+                                    prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                                    suffixIcon: IconButton(
+                                      icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                                      onPressed: () => setState(() => _obscure = !_obscure),
+                                    ),
+                                  ),
+                                  validator: (v) =>
+                                      (v == null || v.length < 6) ? 'Contraseña requerida' : null,
+                                ),
+                              ],
                               const SizedBox(height: 20),
                               BlocBuilder<AuthCubit, AuthState>(
                                 builder: (context, state) {
@@ -202,22 +253,23 @@ class _LoginPageState extends State<LoginPage> {
                                   return Column(
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      FilledButton(
-                                        onPressed: loading ? null : () => _submit(),
-                                        child: loading
-                                            ? const SizedBox(
-                                                width: 20,
-                                                height: 20,
-                                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                              )
-                                            : const Text('Continuar'),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      OutlinedButton.icon(
-                                        onPressed: loading ? null : _loginWithFaceId,
-                                        icon: const Icon(Icons.face_retouching_natural, size: 20),
-                                        label: const Text('Entrar con Face ID'),
-                                      ),
+                                      if (!_useBiometricMode)
+                                        FilledButton(
+                                          onPressed: loading ? null : () => _submit(),
+                                          child: loading
+                                              ? const SizedBox(
+                                                  width: 20,
+                                                  height: 20,
+                                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                )
+                                              : const Text('Continuar'),
+                                        )
+                                      else
+                                        FilledButton.icon(
+                                          onPressed: loading ? null : _loginWithFaceId,
+                                          icon: const Icon(Icons.fingerprint_rounded, size: 20),
+                                          label: const Text('Entrar con Biometría / Face ID'),
+                                        ),
                                       const SizedBox(height: 14),
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,

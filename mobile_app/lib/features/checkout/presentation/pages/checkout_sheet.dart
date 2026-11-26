@@ -34,6 +34,11 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   final _currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
   bool _obscurePin = true;
   bool _refTouched = false;
+  bool _canUseBiometric = false;
+  bool _useBiometricMode = false;
+  String? _pinError;
+  String? _amountError;
+  String? _inlineError;
 
   bool get _isVariableAmount => widget.product.isServicePayment || widget.product.precio <= 0;
   bool get _isService => widget.product.isServicePayment;
@@ -71,6 +76,15 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
     _refCtrl.addListener(() {
       if (mounted) setState(() {});
     });
+    _checkBiometricAvailability();
+  }
+
+  Future<void> _checkBiometricAvailability() async {
+    if (!widget.session.faceIdEnabled) return;
+    final hasLocal = await widget.biometricService.hasLocalEnrolledKey(widget.session.correo);
+    if (mounted && hasLocal) {
+      setState(() => _canUseBiometric = true);
+    }
   }
 
   @override
@@ -82,26 +96,35 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   }
 
   void _confirmPurchase({String? faceIdProof}) {
-    setState(() => _refTouched = true);
+    setState(() {
+      _refTouched = true;
+      _pinError = null;
+      _amountError = null;
+      _inlineError = null;
+    });
+
     final parsedAmount = _isVariableAmount
         ? (double.tryParse(_amountCtrl.text.trim()) ?? 0.0)
         : widget.product.precio;
+
     if (parsedAmount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ingresa un monto mayor a \$0.00 MXN.')),
-      );
+      setState(() {
+        _amountError = 'Ingresa un monto mayor a \$0.00 MXN.';
+        _inlineError = _amountError;
+      });
       return;
     }
     if (!_isReferenceValid) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_referenceError ?? 'Verifica el número o referencia.')),
-      );
+      setState(() {
+        _inlineError = _referenceError ?? 'Verifica el número o referencia de servicio.';
+      });
       return;
     }
     if (faceIdProof == null && _pinCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ingresa tu contraseña o autoriza con Face ID.')),
-      );
+      setState(() {
+        _pinError = 'Ingresa tu contraseña de autorización para confirmar el pago.';
+        _inlineError = _pinError;
+      });
       return;
     }
 
@@ -119,18 +142,32 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   }
 
   Future<void> _payWithFaceId() async {
-    setState(() => _refTouched = true);
+    setState(() {
+      _refTouched = true;
+      _inlineError = null;
+      _amountError = null;
+    });
+    final parsedAmount = _isVariableAmount
+        ? (double.tryParse(_amountCtrl.text.trim()) ?? 0.0)
+        : widget.product.precio;
+    if (parsedAmount <= 0) {
+      setState(() {
+        _amountError = 'Ingresa un monto mayor a \$0.00 MXN.';
+        _inlineError = _amountError;
+      });
+      return;
+    }
     if (!_isReferenceValid) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_referenceError ?? 'Verifica el número o referencia.')),
-      );
+      setState(() {
+        _inlineError = _referenceError ?? 'Verifica el número o referencia.';
+      });
       return;
     }
     final descriptor = await FaceIdScannerSheet.show(
       context,
       correo: widget.session.correo,
       biometricService: widget.biometricService,
-      title: 'Autorizar Compra con Face ID',
+      title: 'Autorizar Compra Biométrica',
     );
     if (descriptor != null && mounted) {
       _confirmPurchase(faceIdProof: descriptor);
@@ -161,6 +198,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
               },
               builder: (context, state) {
                 final isProcessing = state is CheckoutProcessing;
+                final serverOrInlineError = state is CheckoutFailure ? state.message : _inlineError;
 
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -261,7 +299,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                         child: const Text('Cerrar'),
                       ),
                     ] else ...[
-                      if (state is CheckoutFailure)
+                      if (serverOrInlineError != null)
                         Container(
                           margin: const EdgeInsets.only(bottom: 12),
                           padding: const EdgeInsets.all(12),
@@ -277,7 +315,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  state.message,
+                                  serverOrInlineError,
                                   style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12, fontWeight: FontWeight.w600),
                                 ),
                               ),
@@ -315,7 +353,12 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                                 LengthLimitingTextInputFormatter(10),
                               ],
                         onChanged: (_) {
-                          if (!_refTouched) setState(() => _refTouched = true);
+                          if (!_refTouched || _inlineError != null) {
+                            setState(() {
+                              _refTouched = true;
+                              _inlineError = null;
+                            });
+                          }
                         },
                         decoration: InputDecoration(
                           hintText: _isService ? 'Ej. 987654321012' : 'Ej. 5512345678',
@@ -338,8 +381,17 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                           controller: _amountCtrl,
                           enabled: !isProcessing,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
+                          onChanged: (_) {
+                            if (_amountError != null || _inlineError != null) {
+                              setState(() {
+                                _amountError = null;
+                                _inlineError = null;
+                              });
+                            }
+                          },
+                          decoration: InputDecoration(
                             labelText: 'Monto a pagar (MXN)',
+                            errorText: _amountError,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -364,35 +416,70 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                         ),
                         const SizedBox(height: 12),
                       ],
-                      TextField(
-                        controller: _pinCtrl,
-                        enabled: !isProcessing,
-                        obscureText: _obscurePin,
-                        decoration: InputDecoration(
-                          labelText: 'Contraseña de autorización',
-                          suffixIcon: IconButton(
-                            icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                            onPressed: () => setState(() => _obscurePin = !_obscurePin),
+                      if (_canUseBiometric) ...[
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment<bool>(
+                              value: false,
+                              icon: Icon(Icons.lock_outline_rounded, size: 16),
+                              label: Text('Contraseña'),
+                            ),
+                            ButtonSegment<bool>(
+                              value: true,
+                              icon: Icon(Icons.fingerprint_rounded, size: 16),
+                              label: Text('Biometría / Face ID'),
+                            ),
+                          ],
+                          selected: {_useBiometricMode},
+                          onSelectionChanged: (sel) {
+                            setState(() {
+                              _useBiometricMode = sel.first;
+                              _pinError = null;
+                              _inlineError = null;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (!_useBiometricMode) ...[
+                        TextField(
+                          controller: _pinCtrl,
+                          enabled: !isProcessing,
+                          obscureText: _obscurePin,
+                          onChanged: (_) {
+                            if (_pinError != null || _inlineError != null) {
+                              setState(() {
+                                _pinError = null;
+                                _inlineError = null;
+                              });
+                            }
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Contraseña de autorización',
+                            errorText: _pinError,
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                              onPressed: () => setState(() => _obscurePin = !_obscurePin),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: (isProcessing || !_isReferenceValid) ? null : () => _confirmPurchase(),
-                        child: isProcessing
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Text('Confirmar y Pagar'),
-                      ),
-                      if (widget.session.faceIdEnabled) ...[
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: (isProcessing || !_isReferenceValid) ? null : () => _confirmPurchase(),
+                          child: isProcessing
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Text('Confirmar y Pagar'),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 4),
+                        FilledButton.icon(
                           onPressed: (isProcessing || !_isReferenceValid) ? null : _payWithFaceId,
-                          icon: const Icon(Icons.face_retouching_natural, size: 20),
-                          label: const Text('Autorizar con Face ID'),
+                          icon: const Icon(Icons.fingerprint_rounded, size: 20),
+                          label: const Text('Autorizar y Pagar con Biometría'),
                         ),
                       ],
                     ],

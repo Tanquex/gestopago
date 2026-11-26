@@ -74,6 +74,8 @@ export const DashboardPage: React.FC = () => {
   const [refTouched, setRefTouched] = useState(false);
   const [monto, setMonto] = useState('');
   const [pin, setPin] = useState('');
+  const [pinTouched, setPinTouched] = useState(false);
+  const [payAuthMethod, setPayAuthMethod] = useState<'password' | 'faceid'>('password');
   const [showPin, setShowPin] = useState(false);
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const purchaseLockRef = useRef(false);
@@ -192,6 +194,8 @@ export const DashboardPage: React.FC = () => {
     setRefTouched(false);
     setMonto(prod.tipoFront === 2 || prod.precio <= 0 ? '100.00' : String(prod.precio));
     setPin('');
+    setPinTouched(false);
+    setPayAuthMethod('password');
     setShowPin(false);
     setPurchaseOutcome(null);
   };
@@ -258,9 +262,10 @@ export const DashboardPage: React.FC = () => {
       return;
     }
     if (!faceIdProof && !pin.trim()) {
+      setPinTouched(true);
       setPurchaseOutcome({
         type: 'error',
-        message: 'Ingresa tu contraseña de autorización o usa Face ID.',
+        message: 'Ingresa tu contraseña de autorización para confirmar el pago.',
       });
       return;
     }
@@ -1036,48 +1041,99 @@ export const DashboardPage: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Contraseña de autorización
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPin ? 'text' : 'password'}
-                    disabled={purchaseBusy}
-                    value={pin}
-                    onChange={(e) => setPin(e.target.value)}
-                    placeholder="Tu contraseña"
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-3 pr-10 text-sm focus:border-slate-900 focus:bg-white focus:outline-none"
-                  />
+              {session?.faceIdEnabled && (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
                   <button
                     type="button"
-                    onClick={() => setShowPin((v) => !v)}
-                    className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                    onClick={() => {
+                      setPayAuthMethod('password');
+                      setPurchaseOutcome(null);
+                    }}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                      payAuthMethod === 'password'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
                   >
-                    {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    <Lock className="h-3.5 w-3.5" />
+                    Contraseña
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayAuthMethod('faceid');
+                      setPurchaseOutcome(null);
+                    }}
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                      payAuthMethod === 'faceid'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <ScanFace className="h-3.5 w-3.5" />
+                    Face ID
                   </button>
                 </div>
-              </div>
+              )}
+
+              {(!session?.faceIdEnabled || payAuthMethod === 'password') && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Contraseña de autorización
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPin ? 'text' : 'password'}
+                      disabled={purchaseBusy}
+                      value={pin}
+                      onBlur={() => setPinTouched(true)}
+                      onChange={(e) => {
+                        setPin(e.target.value);
+                        if (purchaseOutcome?.type === 'error') setPurchaseOutcome(null);
+                      }}
+                      placeholder="Tu contraseña"
+                      className={`h-11 w-full rounded-xl border bg-slate-50/50 pl-3 pr-10 text-sm focus:bg-white focus:outline-none ${
+                        pinTouched && !pin.trim()
+                          ? 'border-red-400 bg-red-50/30 focus:border-red-500'
+                          : 'border-slate-200 focus:border-slate-900'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPin((v) => !v)}
+                      className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                    >
+                      {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  {pinTouched && !pin.trim() && (
+                    <p className="mt-1 text-[11px] font-semibold text-red-600">
+                      Ingresa tu contraseña de autorización para confirmar el pago.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="mt-5 space-y-2">
-              <button
-                type="button"
-                disabled={purchaseBusy || !refValidation.valid}
-                onClick={() => executePurchase()}
-                className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {purchaseBusy ? 'Procesando pago...' : 'Confirmar y Pagar'}
-              </button>
-              {session?.faceIdEnabled && (
+              {(!session?.faceIdEnabled || payAuthMethod === 'password') ? (
+                <button
+                  type="button"
+                  disabled={purchaseBusy || !refValidation.valid}
+                  onClick={() => executePurchase()}
+                  className="h-11 w-full rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {purchaseBusy ? 'Procesando pago...' : 'Confirmar y Pagar'}
+                </button>
+              ) : (
                 <button
                   type="button"
                   disabled={purchaseBusy || !refValidation.valid}
                   onClick={() => setFacePayOpen(true)}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <ScanFace className="h-4 w-4 text-slate-900" />
-                  Autorizar con Face ID
+                  <ScanFace className="h-4 w-4 text-emerald-400" />
+                  Autorizar y Pagar con Face ID
                 </button>
               )}
             </div>

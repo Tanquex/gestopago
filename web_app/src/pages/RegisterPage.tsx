@@ -548,6 +548,16 @@ export const RegisterPage: React.FC = () => {
             <div className="my-3 flex justify-center">
               <QrCodeBox value={result.otpauthUri} size={168} />
             </div>
+            {result.otpauthUri && (
+              <div className="mb-3">
+                <a
+                  href={result.otpauthUri}
+                  className="inline-flex h-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-900 hover:bg-slate-100"
+                >
+                  Vincular automáticamente en App 2FA
+                </a>
+              </div>
+            )}
             <div className="flex items-center justify-center gap-2 text-[11px] text-slate-600">
               <span className="font-mono font-bold text-slate-900">{result.totpSecret}</span>
               <button

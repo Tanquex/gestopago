@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/widgets/totp_setup_card.dart';
 import '../cubit/auth_cubit.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -634,29 +635,10 @@ class _RegisterPageState extends State<RegisterPage> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF6F7FB),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            children: [
-                              const Text('Clave Base32 para Google Authenticator:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                              const SizedBox(height: 8),
-                              SelectableText(res.totpSecret, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 2)),
-                              const SizedBox(height: 8),
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  Clipboard.setData(ClipboardData(text: res.totpSecret));
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Clave TOTP copiada')));
-                                },
-                                icon: const Icon(Icons.copy, size: 16),
-                                label: const Text('Copiar clave'),
-                              ),
-                            ],
-                          ),
+                        TotpSetupCard(
+                          correo: res.correo,
+                          totpSecret: res.totpSecret,
+                          otpauthUri: res.otpauthUri,
                         ),
                         const SizedBox(height: 20),
                         FilledButton(

@@ -82,6 +82,15 @@ class BiometricAuthService {
     return key;
   }
 
+  Future<bool> hasLocalEnrolledKey(String correo) async {
+    final normalized = correo.trim().toLowerCase();
+    if (normalized.isEmpty || !normalized.contains('@')) return false;
+    final supported = await isDeviceSupported();
+    if (!supported) return false;
+    final storedKey = await _storage.getFaceIdTemplate(normalized);
+    return storedKey != null && storedKey.startsWith('HWBIO:');
+  }
+
   Future<String?> authenticateAndReadKey(String correo) async {
     final normalized = correo.trim().toLowerCase();
     final storedKey = await _storage.getFaceIdTemplate(normalized);

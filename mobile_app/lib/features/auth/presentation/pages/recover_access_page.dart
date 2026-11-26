@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/widgets/totp_setup_card.dart';
 import '../cubit/auth_cubit.dart';
 
 class RecoverAccessPage extends StatefulWidget {
@@ -64,18 +64,11 @@ class _RecoverAccessPageState extends State<RecoverAccessPage> {
                         const Icon(Icons.verified_user_rounded, size: 54, color: Color(0xFF10B981)),
                         const SizedBox(height: 12),
                         const Text('Acceso y 2FA Actualizados', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 8),
-                        const Text('Nueva llave TOTP para Google Authenticator:', textAlign: TextAlign.center),
-                        const SizedBox(height: 8),
-                        SelectableText(
-                          res.totpSecret,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 2),
-                        ),
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: () => Clipboard.setData(ClipboardData(text: res.totpSecret)),
-                          icon: const Icon(Icons.copy, size: 16),
-                          label: const Text('Copiar nueva clave Base32'),
+                        const SizedBox(height: 14),
+                        TotpSetupCard(
+                          correo: res.correo,
+                          totpSecret: res.totpSecret,
+                          otpauthUri: res.otpauthUri,
                         ),
                         const SizedBox(height: 16),
                         FilledButton(

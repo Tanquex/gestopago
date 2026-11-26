@@ -229,6 +229,14 @@ export const DigitalReceiptModal: React.FC<Props> = ({
               </div>
             )}
             <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Servicio</span>
+              <span className="truncate font-semibold text-slate-900">{tx.nombreServicio}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Producto</span>
+              <span className="truncate font-bold text-slate-900">{tx.nombreProducto}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500">Cuenta origen</span>
               <span className="font-mono font-semibold text-slate-900">{tx.numCuenta}</span>
             </div>

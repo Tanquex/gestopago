@@ -344,11 +344,20 @@ public class AuthService {
         boolean curpDisponible = true;
         boolean rfcDisponible = true;
         boolean telefonoDisponible = true;
+        boolean faceIdEnabled = false;
+        boolean webFaceIdEnabled = false;
         String mensaje = null;
 
         if (correo != null && !correo.isBlank()) {
             String clean = XssSanitizer.validarSinXss(correo, "correo").toLowerCase();
-            correoDisponible = !usuarioRepository.existsByCorreo(clean) && !clienteRepository.existsByCorreo(clean);
+            Optional<Usuario> existingUser = usuarioRepository.findByCorreo(clean);
+            correoDisponible = existingUser.isEmpty() && !usuarioRepository.existsByCorreo(clean) && !clienteRepository.existsByCorreo(clean);
+            if (existingUser.isPresent()) {
+                Usuario u = existingUser.get();
+                String tpl = u.getFaceIdTemplate();
+                faceIdEnabled = Boolean.TRUE.equals(u.getFaceIdEnabled()) && tpl != null && !tpl.isBlank();
+                webFaceIdEnabled = faceIdEnabled && tpl.startsWith("ENC_VEC128:");
+            }
             if (!correoDisponible) {
                 mensaje = "Este correo electrónico ya se encuentra registrado.";
             }
@@ -379,6 +388,8 @@ public class AuthService {
         result.put("curpDisponible", curpDisponible);
         result.put("rfcDisponible", rfcDisponible);
         result.put("telefonoDisponible", telefonoDisponible);
+        result.put("faceIdEnabled", faceIdEnabled);
+        result.put("webFaceIdEnabled", webFaceIdEnabled);
         result.put("disponible", correoDisponible && curpDisponible && rfcDisponible && telefonoDisponible);
         if (mensaje != null) {
             result.put("mensaje", mensaje);

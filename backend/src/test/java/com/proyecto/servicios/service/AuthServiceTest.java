@@ -250,7 +250,13 @@ class AuthServiceTest {
     @Test
     @DisplayName("Verificar disponibilidad detecta correo, CURP, RFC y teléfono duplicados en tiempo real")
     void testVerificarDisponibilidad() {
-        when(usuarioRepository.existsByCorreo("usado@gestopago.com")).thenReturn(true);
+        Usuario conWebFace = Usuario.builder()
+                .correo("usado@gestopago.com")
+                .faceIdEnabled(true)
+                .faceIdTemplate("ENC_VEC128:abc")
+                .build();
+        when(usuarioRepository.findByCorreo("usado@gestopago.com")).thenReturn(Optional.of(conWebFace));
+        when(usuarioRepository.findByCorreo("libre@gestopago.com")).thenReturn(Optional.empty());
         when(usuarioRepository.existsByCorreo("libre@gestopago.com")).thenReturn(false);
         when(clienteRepository.existsByCorreo("libre@gestopago.com")).thenReturn(false);
         when(clienteRepository.existsByCurp("PEGJ950515HDFRMN02")).thenReturn(true);
@@ -261,11 +267,15 @@ class AuthServiceTest {
         assertEquals(false, dup.get("correoDisponible"));
         assertEquals(false, dup.get("curpDisponible"));
         assertEquals(false, dup.get("telefonoDisponible"));
+        assertEquals(true, dup.get("faceIdEnabled"));
+        assertEquals(true, dup.get("webFaceIdEnabled"));
         assertEquals(false, dup.get("disponible"));
 
         var ok = authService.verificarDisponibilidad("libre@gestopago.com", null, null, "5599887766");
         assertEquals(true, ok.get("correoDisponible"));
         assertEquals(true, ok.get("telefonoDisponible"));
+        assertEquals(false, ok.get("faceIdEnabled"));
+        assertEquals(false, ok.get("webFaceIdEnabled"));
         assertEquals(true, ok.get("disponible"));
     }
 
