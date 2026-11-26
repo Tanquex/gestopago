@@ -8,6 +8,9 @@ import com.proyecto.servicios.repositorys.cliente.CatalogoEmpresaRepository;
 import com.proyecto.servicios.util.XssSanitizer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +44,9 @@ public class CatalogoRegistroService {
     private static final String INEGI_MUNICIPIOS_URL = "https://gaia.inegi.org.mx/wscatgeo/mgem/{cveEstado}";
     private static final String INEGI_COLONIAS_URL = "https://gaia.inegi.org.mx/wscatgeo/asentamientos/{cveEstado}/{cveMunicipio}";
     private static final String ZIPPOPOTAM_MX_URL = "https://api.zippopotam.us/mx/{cp}";
+    private static final String SEPOMEX_CP_URL = "https://apicp.softfortoday.com/api/v1/codigos_postales/{cp}";
+    private static final String NOMINATIM_CP_URL =
+            "https://nominatim.openstreetmap.org/search?postalcode={cp}&country=Mexico&format=json&addressdetails=1&limit=1";
     private static final String ESCO_SEARCH_URL = "https://ec.europa.eu/esco/api/search";
     private static final String CLEARBIT_URL = "https://autocomplete.clearbit.com/v1/companies/suggest";
 
@@ -250,42 +256,141 @@ public class CatalogoRegistroService {
     }
 
     private Map<String, Object> consultarZippopotamConInegi(String cp) {
+        String rawState = "";
+        String rawMunicipio = "";
+        Set<String> colonias = new LinkedHashSet<>();
+
+        // 1. Fuente primaria México (SEPOMEX): incluye estado, municipio/alcaldía y asentamientos reales
         try {
-            String raw = restTemplate.getForObject(ZIPPOPOTAM_MX_URL, String.class, cp);
-            JsonNode root = objectMapper.readTree(raw);
-            JsonNode places = root.path("places");
-            if (!places.isArray() || places.isEmpty()) {
-                return Map.of("encontrado", false, "codigoPostal", cp, "mensaje", "Código postal no encontrado.");
-            }
-
-            String rawState = places.get(0).path("state").asText("").trim();
-            String estadoNormalizado = normalizarEstadoMexico(rawState);
-
-            Set<String> colonias = new LinkedHashSet<>();
-            for (JsonNode p : places) {
-                String col = p.path("place name").asText("").trim();
-                if (!col.isBlank()) {
-                    colonias.add(col);
+            String rawSepomex = restTemplate.getForObject(SEPOMEX_CP_URL, String.class, cp);
+            if (rawSepomex != null && !rawSepomex.isBlank()) {
+                JsonNode lista = objectMapper.readTree(rawSepomex).path("respuesta").path("codigos_postales");
+                if (lista.isArray() && !lista.isEmpty()) {
+                    rawState = lista.get(0).path("estado").asText("").trim();
+                    rawMunicipio = lista.get(0).path("municipio").asText("").trim();
+                    for (JsonNode n : lista) {
+                        String asen = n.path("asentamiento").asText("").trim();
+                        if (!asen.isBlank()) {
+                            colonias.add(asen);
+                        }
+                    }
                 }
             }
-
-            String cveEstado = buscarClaveEstadoInegi(estadoNormalizado);
-            List<Map<String, String>> municipios = !cveEstado.isBlank()
-                    ? obtenerMunicipios(cveEstado)
-                    : List.of();
-
-            Map<String, Object> res = new LinkedHashMap<>();
-            res.put("encontrado", true);
-            res.put("codigoPostal", cp);
-            res.put("estado", estadoNormalizado);
-            res.put("cveEstado", cveEstado);
-            res.put("colonias", new ArrayList<>(colonias));
-            res.put("municipios", municipios);
-            return res;
         } catch (Exception e) {
-            log.warn("Error al consultar CP {} en Zippopotam: {}", cp, e.getMessage());
+            log.debug("SEPOMEX no disponible para CP {}: {}", cp, e.getMessage());
+        }
+
+        // 2. Respaldo Zippopotam MX si falta estado o colonias
+        if (rawState.isBlank() || colonias.isEmpty()) {
+            try {
+                String raw = restTemplate.getForObject(ZIPPOPOTAM_MX_URL, String.class, cp);
+                if (raw != null && !raw.isBlank()) {
+                    JsonNode root = objectMapper.readTree(raw);
+                    JsonNode places = root.path("places");
+                    if (places.isArray() && !places.isEmpty()) {
+                        if (rawState.isBlank()) {
+                            rawState = places.get(0).path("state").asText("").trim();
+                        }
+                        for (JsonNode p : places) {
+                            String col = p.path("place name").asText("").trim();
+                            if (!col.isBlank()) {
+                                colonias.add(col);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Error al consultar CP {} en Zippopotam: {}", cp, e.getMessage());
+            }
+        }
+
+        // 3. Respaldo Nominatim (OpenStreetMap) si aún falta municipio/alcaldía
+        if (rawMunicipio.isBlank() && !rawState.isBlank()) {
+            rawMunicipio = consultarMunicipioNominatim(cp);
+        }
+
+        if (rawState.isBlank() && colonias.isEmpty()) {
             return Map.of("encontrado", false, "codigoPostal", cp, "mensaje", "Código postal no localizado en catálogo.");
         }
+
+        String estadoNormalizado = normalizarEstadoMexico(rawState);
+        String cveEstado = buscarClaveEstadoInegi(estadoNormalizado);
+        List<Map<String, String>> municipios = !cveEstado.isBlank()
+                ? obtenerMunicipios(cveEstado)
+                : List.of();
+
+        Map<String, String> municipioInegi = !rawMunicipio.isBlank() && !municipios.isEmpty()
+                ? buscarMunicipioInegi(rawMunicipio, municipios)
+                : null;
+        String cveMunicipio = municipioInegi != null ? municipioInegi.getOrDefault("clave", "") : "";
+        String municipioFinal = municipioInegi != null
+                ? municipioInegi.getOrDefault("nombre", rawMunicipio)
+                : rawMunicipio;
+
+        if (!cveEstado.isBlank() && !cveMunicipio.isBlank()) {
+            for (Map<String, String> colItem : obtenerColonias(cveEstado, cveMunicipio)) {
+                String nomCol = colItem.get("nombre");
+                if (nomCol != null && !nomCol.isBlank()) {
+                    colonias.add(nomCol);
+                }
+            }
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("encontrado", true);
+        res.put("codigoPostal", cp);
+        res.put("estado", estadoNormalizado);
+        res.put("cveEstado", cveEstado);
+        res.put("municipio", municipioFinal);
+        res.put("cveMunicipio", cveMunicipio);
+        res.put("colonias", new ArrayList<>(colonias));
+        res.put("municipios", municipios);
+        return res;
+    }
+
+    private String consultarMunicipioNominatim(String cp) {
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.USER_AGENT, "GestoPagoApp/1.0");
+            var response = restTemplate.exchange(
+                    NOMINATIM_CP_URL, HttpMethod.GET, new HttpEntity<>(headers), String.class, cp);
+            String body = response != null ? response.getBody() : null;
+            if (body == null || body.isBlank()) return "";
+            JsonNode arr = objectMapper.readTree(body);
+            if (!arr.isArray() || arr.isEmpty()) return "";
+            JsonNode addr = arr.get(0).path("address");
+            for (String key : List.of("borough", "county", "municipality", "town", "city")) {
+                String val = addr.path(key).asText("").trim();
+                if (!val.isBlank()) {
+                    return val;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Nominatim no disponible para CP {}: {}", cp, e.getMessage());
+        }
+        return "";
+    }
+
+    private Map<String, String> buscarMunicipioInegi(String rawMunicipio, List<Map<String, String>> municipios) {
+        String target = sinAcentos(rawMunicipio)
+                .replaceFirst("^alcaldia\\s+", "")
+                .replaceFirst("^delegacion\\s+", "")
+                .replaceFirst("^municipio\\s+de\\s+", "")
+                .trim();
+        if (target.isBlank()) return null;
+
+        for (Map<String, String> m : municipios) {
+            if (sinAcentos(m.get("nombre")).equals(target)) {
+                return m;
+            }
+        }
+        for (Map<String, String> m : municipios) {
+            String cand = sinAcentos(m.get("nombre"));
+            if (!cand.isBlank() && (cand.startsWith(target) || target.startsWith(cand) || cand.contains(target))) {
+                return m;
+            }
+        }
+        return null;
     }
 
     private List<Map<String, String>> cargarOcupacionesIniciales() {

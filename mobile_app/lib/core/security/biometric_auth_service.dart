@@ -15,6 +15,16 @@ class BiometricAuthService {
   })  : _localAuth = localAuth ?? LocalAuthentication(),
         _storage = storage ?? SecureStorageService();
 
+  Future<List<BiometricType>> getAvailableBiometrics() async {
+    try {
+      return await _localAuth.getAvailableBiometrics();
+    } on PlatformException {
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<bool> isDeviceSupported() async {
     try {
       final supported = await _localAuth.isDeviceSupported();
@@ -36,11 +46,14 @@ class BiometricAuthService {
       if (!supported) {
         return false;
       }
+      // sensitiveTransaction: false permite que Android BiometricPrompt habilite también
+      // desbloqueo facial (Biometric Class 2/3) además de huella digital cuando esté configurado.
       return await _localAuth.authenticate(
         localizedReason: reason,
         options: const AuthenticationOptions(
           biometricOnly: true,
           stickyAuth: true,
+          sensitiveTransaction: false,
         ),
       );
     } on PlatformException {
@@ -61,7 +74,7 @@ class BiometricAuthService {
 
   Future<String?> authenticateAndEnroll(String correo) async {
     final ok = await authenticateWithNativeFaceId(
-      reason: 'Confirma tu rostro o huella para vincular Face ID en este dispositivo',
+      reason: 'Confirma con rostro o huella para vincular acceso biométrico en este dispositivo',
     );
     if (!ok) return null;
     final key = generateRandomHardwareKey();
@@ -76,7 +89,7 @@ class BiometricAuthService {
       return null;
     }
     final ok = await authenticateWithNativeFaceId(
-      reason: 'Verifica tu identidad biométrica registrada para continuar',
+      reason: 'Confirma con rostro o huella registrada para continuar',
     );
     if (!ok) return null;
     return storedKey;

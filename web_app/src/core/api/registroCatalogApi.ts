@@ -15,6 +15,8 @@ export interface CodigoPostalLookup {
   codigoPostal: string;
   estado?: string;
   cveEstado?: string;
+  municipio?: string;
+  cveMunicipio?: string;
   colonias?: string[];
   municipios?: CatalogoClaveNombre[];
   mensaje?: string;

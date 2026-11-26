@@ -33,6 +33,9 @@ public class TxXmlResponse {
     @XmlElement(name = "MONTO")
     private String monto;
 
+    @XmlElement(name = "UPC")
+    private String upc;
+
     @XmlElement(name = "MENSAJE")
     private TxMensajeXml mensaje;
 

@@ -28,10 +28,10 @@ class DigitalReceiptDialog extends StatelessWidget {
   }
 
   String _resolveUpc10() {
-    final raw = tx.upc?.trim() ?? '';
-    if (RegExp(r'^\d{10}$').hasMatch(raw)) return raw;
-    final deterministic = 1000000000 + ((tx.idTransaccion.abs() * 7919) % 9000000000);
-    return deterministic.toString().padLeft(10, '0');
+    final raw = (tx.upc ?? '').replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    if (RegExp(r'^[A-Z0-9]{10}$').hasMatch(raw)) return raw;
+    final deterministic = (tx.idTransaccion.abs() * 7919) % 1000000;
+    return 'GP${deterministic.toString().padLeft(6, '0')}TX';
   }
 
   @override
@@ -177,13 +177,13 @@ class DigitalReceiptDialog extends StatelessWidget {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: _CopyableReceiptRow(
-                              label: 'UPC (10 dígitos)',
+                              label: 'UPC (10 caracteres)',
                               value: upc,
                               highlight: true,
                               onCopy: () {
                                 Clipboard.setData(ClipboardData(text: upc));
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('UPC de 10 dígitos copiado')),
+                                  const SnackBar(content: Text('UPC de 10 caracteres copiado')),
                                 );
                               },
                             ),
@@ -287,7 +287,7 @@ class DigitalReceiptDialog extends StatelessWidget {
                                 'Referencia: ${tx.telefonoReferencia}',
                                 'Folio: $folio',
                                 'Autorización: ${tx.autorizacionProveedor ?? "N/A"}',
-                                'UPC (10 dígitos): $upc',
+                                'UPC (10 caracteres): $upc',
                                 if (tx.pinDigital != null) 'PIN Digital: ${tx.pinDigital}',
                               ].join('\n');
                               Clipboard.setData(ClipboardData(text: resumen));
@@ -451,8 +451,8 @@ class _UpcBarcodePainter extends CustomPainter {
     addSpace(3);
 
     for (int i = 0; i < upc.length; i++) {
-      final d = int.tryParse(upc[i]) ?? 0;
-      final pat = _patterns[d % 10];
+      final code = upc.codeUnitAt(i);
+      final pat = _patterns[code % _patterns.length];
       for (int j = 0; j < pat.length; j++) {
         final w = pat[j] * 1.5;
         if (j.isEven) {

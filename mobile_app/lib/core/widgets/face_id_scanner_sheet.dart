@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import '../security/biometric_auth_service.dart';
 
 /// Hoja modal de verificación biométrica estricta.
@@ -43,6 +44,7 @@ class FaceIdScannerSheet extends StatefulWidget {
 
 class _FaceIdScannerSheetState extends State<FaceIdScannerSheet> {
   String _status = 'Solicitando autenticación biométrica del dispositivo...';
+  String _hint = 'Si tu Android prioriza huella en apps bancarias, usa el método biométrico que muestre el sistema.';
   String? _error;
   bool _verified = false;
 
@@ -64,9 +66,24 @@ class _FaceIdScannerSheetState extends State<FaceIdScannerSheet> {
     if (!supported) {
       setState(() {
         _error =
-            'Este dispositivo o emulador no tiene sensor biométrico configurado. Registra un rostro/huella en Ajustes del dispositivo o usa tu contraseña / código TOTP.';
+            'Este dispositivo o emulador no tiene sensor biométrico configurado. Registra rostro/huella en Ajustes o usa tu contraseña / código TOTP.';
       });
       return;
+    }
+
+    final types = await widget.biometricService.getAvailableBiometrics();
+    if (mounted) {
+      final hasFace = types.contains(BiometricType.face);
+      final hasFinger = types.contains(BiometricType.fingerprint) || types.contains(BiometricType.strong);
+      setState(() {
+        if (hasFace && hasFinger) {
+          _hint = 'Rostro y huella habilitados (en muchos Android el sistema muestra primero huella por seguridad bancaria).';
+        } else if (!hasFace && hasFinger) {
+          _hint = 'En este dispositivo Android solo expone huella digital como biometría segura para apps.';
+        } else {
+          _hint = 'Confirma en el cuadro biométrico del sistema.';
+        }
+      });
     }
 
     final key = widget.isEnrollment
@@ -158,7 +175,11 @@ class _FaceIdScannerSheetState extends State<FaceIdScannerSheet> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => Navigator.of(context).pop(null),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white30),
+                    ),
                     child: const Text('Cancelar'),
                   ),
                 ),
@@ -166,17 +187,28 @@ class _FaceIdScannerSheetState extends State<FaceIdScannerSheet> {
                 Expanded(
                   child: FilledButton(
                     onPressed: _runStrictBiometricFlow,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                    ),
                     child: const Text('Reintentar'),
                   ),
                 ),
               ],
             ),
-          ] else
+          ] else ...[
             Text(
               _status,
               textAlign: TextAlign.center,
               style: TextStyle(color: color, fontWeight: FontWeight.w600),
             ),
+            const SizedBox(height: 8),
+            Text(
+              _hint,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+            ),
+          ],
         ],
       ),
     );

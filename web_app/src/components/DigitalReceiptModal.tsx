@@ -24,9 +24,10 @@ const DIGIT_PATTERNS = [
 ];
 
 function resolveUpc10(tx: PaymentResult): string {
-  if (tx.upc && /^\d{10}$/.test(tx.upc)) return tx.upc;
-  const base = Math.abs(Number(tx.idTransaccion || 1) * 7919) % 9000000000;
-  return String(1000000000 + base);
+  const raw = (tx.upc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (/^[A-Z0-9]{10}$/.test(raw)) return raw;
+  const base = Math.abs(Number(tx.idTransaccion || 1) * 7919) % 1000000;
+  return `GP${String(base).padStart(6, '0')}TX`;
 }
 
 function buildBarcodeBars(upc: string): Array<{ x: number; w: number }> {
@@ -39,8 +40,8 @@ function buildBarcodeBars(upc: string): Array<{ x: number; w: number }> {
   cursor += 5;
 
   for (let i = 0; i < upc.length; i++) {
-    const d = Number(upc[i]) || 0;
-    const pattern = DIGIT_PATTERNS[d];
+    const code = upc.charCodeAt(i);
+    const pattern = DIGIT_PATTERNS[code % DIGIT_PATTERNS.length];
     for (let j = 0; j < pattern.length; j++) {
       const width = pattern[j] * 1.6;
       if (j % 2 === 0) {
@@ -111,7 +112,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
       `Referencia/Número: ${tx.telefonoReferencia}`,
       `Folio: ${folio}`,
       `Autorización: ${tx.autorizacionProveedor || 'N/A'}`,
-      `UPC (10 dígitos): ${upc}`,
+      `UPC (10 caracteres): ${upc}`,
       tx.pinDigital ? `PIN Digital: ${tx.pinDigital}` : null,
       mode === 'success' ? `Saldo restante: ${formattedBalance}` : null,
     ]
@@ -160,7 +161,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             <div class="row"><span class="lbl">Referencia</span><span class="val">${tx.telefonoReferencia}</span></div>
             <div class="row"><span class="lbl">Folio</span><span class="val">${folio}</span></div>
             <div class="row"><span class="lbl">Autorización</span><span class="val">${tx.autorizacionProveedor || 'N/A'}</span></div>
-            <div class="row"><span class="lbl">UPC (10 dígitos)</span><span class="val">${upc}</span></div>
+            <div class="row"><span class="lbl">UPC (10 caracteres)</span><span class="val">${upc}</span></div>
             ${tx.pinDigital ? `<div class="row"><span class="lbl">PIN Digital</span><span class="val">${tx.pinDigital}</span></div>` : ''}
           </div>
           <div class="upc">
@@ -257,7 +258,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-2">
-              <span className="font-semibold text-slate-700">UPC (10 dígitos)</span>
+              <span className="font-semibold text-slate-700">UPC (10 caracteres)</span>
               <button
                 type="button"
                 onClick={() => copyValue('upc', upc)}

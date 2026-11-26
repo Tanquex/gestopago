@@ -21,4 +21,7 @@ public class TxDetalleXml {
 
     @XmlElement(name = "FECHA")
     private String fecha;
+
+    @XmlElement(name = "UPC")
+    private String upc;
 }

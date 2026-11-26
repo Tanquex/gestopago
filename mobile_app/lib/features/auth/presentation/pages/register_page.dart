@@ -16,6 +16,7 @@ class _RegisterPageState extends State<RegisterPage> {
   int _step = 0;
 
   final _nombreCtrl = TextEditingController();
+  final _segundoNombreCtrl = TextEditingController();
   final _paternoCtrl = TextEditingController();
   final _maternoCtrl = TextEditingController();
   final _fechaNacCtrl = TextEditingController(text: '1995-05-15');
@@ -97,17 +98,22 @@ class _RegisterPageState extends State<RegisterPage> {
         final muns = List<Map<String, String>>.from(
           ((data['municipios'] as List?) ?? []).map((e) => Map<String, String>.from(e as Map)),
         );
-        final cve = data['cveEstado']?.toString() ?? '';
+        final cveEstado = data['cveEstado']?.toString() ?? '';
+        final rawCveMun = data['cveMunicipio']?.toString() ?? '';
+        final munNombre = data['municipio']?.toString() ?? '';
+        final hasMun = rawCveMun.isNotEmpty && muns.any((m) => m['clave'] == rawCveMun);
         setState(() {
           _estadoNombre = data['estado']?.toString() ?? '';
-          _cveEstado = cve.isNotEmpty ? cve : null;
+          _cveEstado = cveEstado.isNotEmpty ? cveEstado : null;
           _municipios = muns;
-          _cveMunicipio = null;
-          _municipioNombre = '';
+          _cveMunicipio = hasMun ? rawCveMun : null;
+          _municipioNombre = munNombre;
           _colonias = cols;
           _selectedColonia = cols.isNotEmpty ? cols.first : '';
           _customColonia = false;
-          _cpInfo = '✓ $_estadoNombre (${cols.length} colonias)';
+          _cpInfo = munNombre.isNotEmpty
+              ? '✓ $munNombre, $_estadoNombre (${cols.length} colonias)'
+              : '✓ $_estadoNombre (${cols.length} colonias)';
         });
       }
     } catch (_) {}
@@ -294,7 +300,7 @@ class _RegisterPageState extends State<RegisterPage> {
     _curpTimer?.cancel();
     _rfcTimer?.cancel();
     for (final c in [
-      _nombreCtrl, _paternoCtrl, _maternoCtrl, _fechaNacCtrl, _curpCtrl,
+      _nombreCtrl, _segundoNombreCtrl, _paternoCtrl, _maternoCtrl, _fechaNacCtrl, _curpCtrl,
       _rfcCtrl, _correoCtrl, _telCtrl, _cpCtrl, _calleCtrl, _numExtCtrl,
       _coloniaCustomCtrl, _ocupacionCtrl, _empresaCtrl, _ingresoCtrl, _saldoCtrl, _passCtrl,
     ]) {
@@ -445,9 +451,12 @@ class _RegisterPageState extends State<RegisterPage> {
     );
   }
 
-  String? _validateName(String? v, String label) {
+  String? _validateName(String? v, String label, {bool requiredField = true}) {
     final val = v?.trim() ?? '';
     if (_xssPattern.hasMatch(v ?? '')) return 'Caracteres XSS no permitidos en $label';
+    if (val.isEmpty) {
+      return requiredField ? '$label es obligatorio' : null;
+    }
     if (val.length < 2 || val.length > 52) return '$label debe tener entre 2 y 52 caracteres';
     if (!_nameRegex.hasMatch(val)) return 'Solo letras, acentos y espacios';
     return null;
@@ -545,6 +554,8 @@ class _RegisterPageState extends State<RegisterPage> {
     final coloniaFinal = _customColonia ? _coloniaCustomCtrl.text.trim() : _selectedColonia.trim();
     context.read<AuthCubit>().register({
       'nombre': _nombreCtrl.text.trim(),
+      if (_segundoNombreCtrl.text.trim().isNotEmpty)
+        'segundoNombre': _segundoNombreCtrl.text.trim(),
       'apellidoPaterno': _paternoCtrl.text.trim(),
       'apellidoMaterno': _maternoCtrl.text.trim(),
       'fechaNacimiento': _fechaNacCtrl.text.trim(),
@@ -721,11 +732,49 @@ class _RegisterPageState extends State<RegisterPage> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (_step == 0) ...[
-                                TextFormField(controller: _nombreCtrl, maxLength: 52, decoration: const InputDecoration(labelText: 'Nombre * (2–52)', counterText: ''), validator: (v) => _validateName(v, 'Nombre')),
+                                TextFormField(
+                                  controller: _nombreCtrl,
+                                  maxLength: 52,
+                                  textCapitalization: TextCapitalization.words,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.allow(RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]')),
+                                  ],
+                                  decoration: const InputDecoration(labelText: 'Nombre * (2–52)', counterText: ''),
+                                  validator: (v) => _validateName(v, 'Nombre'),
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _paternoCtrl, maxLength: 52, decoration: const InputDecoration(labelText: 'Apellido paterno * (2–52)', counterText: ''), validator: (v) => _validateName(v, 'Apellido paterno')),
+                                TextFormField(
+                                  controller: _segundoNombreCtrl,
+                                  maxLength: 52,
+                                  textCapitalization: TextCapitalization.words,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.allow(RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]')),
+                                  ],
+                                  decoration: const InputDecoration(labelText: 'Segundo nombre (opcional)', counterText: ''),
+                                  validator: (v) => _validateName(v, 'Segundo nombre', requiredField: false),
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _maternoCtrl, maxLength: 52, decoration: const InputDecoration(labelText: 'Apellido materno * (2–52)', counterText: ''), validator: (v) => _validateName(v, 'Apellido materno')),
+                                TextFormField(
+                                  controller: _paternoCtrl,
+                                  maxLength: 52,
+                                  textCapitalization: TextCapitalization.words,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.allow(RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]')),
+                                  ],
+                                  decoration: const InputDecoration(labelText: 'Apellido paterno * (2–52)', counterText: ''),
+                                  validator: (v) => _validateName(v, 'Apellido paterno'),
+                                ),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                  controller: _maternoCtrl,
+                                  maxLength: 52,
+                                  textCapitalization: TextCapitalization.words,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.allow(RegExp(r'[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]')),
+                                  ],
+                                  decoration: const InputDecoration(labelText: 'Apellido materno * (2–52)', counterText: ''),
+                                  validator: (v) => _validateName(v, 'Apellido materno'),
+                                ),
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _correoCtrl,

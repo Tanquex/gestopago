@@ -359,7 +359,7 @@ public class PagoServicioService {
 
         String horaLocal = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         Integer distribuidor = request.getDistribuidor() != null ? request.getDistribuidor() : defaultDistribuidor;
-        String upc = generarUpc10Digitos();
+        String upc = generarUpcAlfanumerico10();
         String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, upc, distribuidor);
         String signedBase64 = aesUtil.cifrarGestoPagoCbc(jsonPayload, aesSecretKey, aesIv);
 
@@ -549,7 +549,7 @@ public class PagoServicioService {
                 return interpretado;
             }
             if (e.status() >= 400 && e.status() < 500) {
-                return new ResultadoProveedor(String.valueOf(e.status()), "El proveedor rechazó la solicitud", null, null, null, null);
+                return new ResultadoProveedor(String.valueOf(e.status()), "El proveedor rechazó la solicitud", null, null, null, null, null);
             }
             registrarSinCobro(preparado.idTransaccion(), ESTATUS_EN_REVISION, String.valueOf(e.status()),
                     "Error del servidor del proveedor. Operación sujeta a conciliación.");
@@ -570,6 +570,7 @@ public class PagoServicioService {
                         "La transaccion fue aplicada exitosamente.",
                         generarFolioNumerico("291"),
                         generarFolioNumerico("100"),
+                        null,
                         null,
                         null
                 );
@@ -603,6 +604,7 @@ public class PagoServicioService {
                     null,
                     "-1",
                     null,
+                    null,
                     null
             );
         }
@@ -612,6 +614,7 @@ public class PagoServicioService {
                     "Saldo insuficiente",
                     null,
                     "-1",
+                    null,
                     null,
                     null
             );
@@ -628,7 +631,8 @@ public class PagoServicioService {
                 generarFolioNumerico("291"),
                 generarFolioNumerico("100"),
                 pin,
-                leyenda
+                leyenda,
+                null
         );
     }
 
@@ -663,6 +667,12 @@ public class PagoServicioService {
         tx.setMensajeProveedor(abreviar(resultado.texto(), MAX_LONGITUD_MENSAJE));
         tx.setFolioProveedor(resultado.folio());
         tx.setAutorizacionProveedor(resultado.autorizacion());
+        if (resultado.upc() != null && !resultado.upc().isBlank()) {
+            String upcProveedor = normalizarUpc(resultado.upc());
+            if (!upcProveedor.isBlank()) {
+                tx.setUpc(upcProveedor);
+            }
+        }
     }
 
     private void registrarSinCobro(Long idTransaccion, String estatus, String codigo, String mensaje) {
@@ -751,13 +761,19 @@ public class PagoServicioService {
                 String autorizacion = detalle != null && detalle.getAutorizacion() != null
                         ? detalle.getAutorizacion()
                         : xml.getNumAutorizacion();
+                String upcProveedor = firstNonBlank(
+                        detalle != null ? detalle.getUpc() : null,
+                        xml.getUpc(),
+                        xml.getMensaje().getUpc()
+                );
                 return new ResultadoProveedor(
                         xml.getMensaje().getCodigo().trim(),
                         xml.getMensaje().getTexto(),
                         folio,
                         autorizacion,
                         xml.getMensaje().getPin(),
-                        xml.getMensaje().getLegend()
+                        xml.getMensaje().getLegend(),
+                        upcProveedor
                 );
             }
             if (contenido.startsWith("{")) {
@@ -768,7 +784,8 @@ public class PagoServicioService {
                 }
                 return new ResultadoProveedor(codigo.trim(), valorDe(root, "mensaje", "texto", "TEXTO"),
                         valorDe(root, "folio", "FOLIO", "ID_TX"), valorDe(root, "autorizacion", "AUTORIZACION", "NUM_AUTORIZACION"),
-                        valorDe(root, "pin", "PIN"), valorDe(root, "legend", "leyenda"));
+                        valorDe(root, "pin", "PIN"), valorDe(root, "legend", "leyenda"),
+                        valorDe(root, "upc", "UPC"));
             }
         } catch (Exception e) {
             log.warn("La respuesta del proveedor no pudo interpretarse");
@@ -792,18 +809,55 @@ public class PagoServicioService {
         return texto.length() <= maximo ? texto : texto.substring(0, maximo);
     }
 
-    private String generarUpc10Digitos() {
-        long numero = 1_000_000_000L + (Math.abs(SECURE_RANDOM.nextLong()) % 9_000_000_000L);
-        return String.format("%010d", numero);
+    private static final String UPC_ALFANUM_LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static final String UPC_ALFANUM_DIGITOS = "2345678901";
+    private static final String UPC_ALFANUM_ALL = UPC_ALFANUM_LETRAS + UPC_ALFANUM_DIGITOS;
+
+    private String generarUpcAlfanumerico10() {
+        char[] chars = new char[10];
+        // Garantizamos presencia real de letras y números en los 10 caracteres
+        for (int i = 0; i < 4; i++) {
+            chars[i] = UPC_ALFANUM_LETRAS.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_LETRAS.length()));
+        }
+        for (int i = 4; i < 8; i++) {
+            chars[i] = UPC_ALFANUM_DIGITOS.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_DIGITOS.length()));
+        }
+        for (int i = 8; i < 10; i++) {
+            chars[i] = UPC_ALFANUM_ALL.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_ALL.length()));
+        }
+        for (int i = chars.length - 1; i > 0; i--) {
+            int j = SECURE_RANDOM.nextInt(i + 1);
+            char tmp = chars[i];
+            chars[i] = chars[j];
+            chars[j] = tmp;
+        }
+        return new String(chars);
+    }
+
+    private String normalizarUpc(String raw) {
+        if (raw == null) return "";
+        String clean = raw.replaceAll("[^A-Za-z0-9]", "").toUpperCase(java.util.Locale.ROOT);
+        if (clean.isEmpty()) return "";
+        return clean.length() > 10 ? clean.substring(0, 10) : clean;
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v.trim();
+            }
+        }
+        return null;
     }
 
     private String resolverUpc(TransaccionServicio tx) {
-        if (tx.getUpc() != null && tx.getUpc().matches("\\d{10}")) {
-            return tx.getUpc();
+        String existing = tx.getUpc() != null ? normalizarUpc(tx.getUpc()) : "";
+        if (existing.matches("[A-Z0-9]{10}")) {
+            return existing;
         }
         long base = tx.getId() != null ? tx.getId() : 1L;
-        long deterministic = 1_000_000_000L + (Math.abs(base * 7919L) % 9_000_000_000L);
-        return String.format("%010d", deterministic);
+        String numPart = String.format("%06d", Math.abs(base * 7919L) % 1_000_000L);
+        return "GP" + numPart + "TX";
     }
 
     private String enmascararCuenta(String cuenta) {
@@ -829,6 +883,6 @@ public class PagoServicioService {
     }
 
     private record ResultadoProveedor(String codigo, String texto, String folio, String autorizacion,
-                                      String pinDigital, String leyenda) {
+                                      String pinDigital, String leyenda, String upc) {
     }
 }

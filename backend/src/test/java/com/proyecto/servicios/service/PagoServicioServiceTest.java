@@ -159,10 +159,31 @@ class PagoServicioServiceTest {
         assertEquals("291437188", respuesta.getFolioProveedor());
         assertEquals("100024988", respuesta.getAutorizacionProveedor());
         assertNotNull(respuesta.getUpc());
-        assertTrue(respuesta.getUpc().matches("\\d{10}"));
+        assertTrue(respuesta.getUpc().matches("^[A-Z0-9]{10}$"));
+        assertTrue(respuesta.getUpc().chars().anyMatch(Character::isLetter));
+        assertTrue(respuesta.getUpc().chars().anyMatch(Character::isDigit));
         assertEquals(respuesta.getUpc(), guardada.get().getUpc());
         assertEquals(new BigDecimal("2400.00"), respuesta.getSaldoRestante());
         verify(cuentaRepository, times(1)).descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"));
+    }
+
+    @Test
+    @DisplayName("Si GestoPago incluye UPC en el XML de respuesta, se conserva exactamente ese UPC")
+    void conservaUpcDevueltoPorGestoPago() {
+        String xmlConUpc = "<?xml version='1.0' encoding='UTF-8'?>"
+                + "<RESPONSE><ID_TX>291437999</ID_TX><NUM_AUTORIZACION>100024999</NUM_AUTORIZACION><UPC>GP9X4K2M81</UPC>"
+                + "<MENSAJE><CODIGO>01</CODIGO><TEXTO>Operacion realizada con exito</TEXTO></MENSAJE></RESPONSE>";
+        when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString())).thenReturn(xmlConUpc);
+        when(cuentaRepository.descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"))).thenAnswer(inv -> {
+            cuenta.setSaldo(new BigDecimal("2400.00"));
+            return 1;
+        });
+
+        PagoServicioResponseDto respuesta = servicio.procesarPagoServicio(solicitud("100.00"));
+
+        assertEquals("EXITOSA", respuesta.getEstatus());
+        assertEquals("GP9X4K2M81", respuesta.getUpc());
+        assertEquals("GP9X4K2M81", guardada.get().getUpc());
     }
 
     @Test

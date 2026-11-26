@@ -46,8 +46,8 @@ class CatalogoRegistroServiceTest {
                 .thenReturn("{\"datos\":[{\"cve_agem\":\"015\",\"nom_agem\":\"Cuauhtémoc\"}]}");
         when(restTemplate.getForObject("https://gaia.inegi.org.mx/wscatgeo/asentamientos/{cveEstado}/{cveMunicipio}", String.class, "09", "015"))
                 .thenReturn("{\"datos\":[{\"nom_asen\":\"JUÁREZ\",\"tipo_asen\":\"COLONIA\"}]}");
-        when(restTemplate.getForObject("https://api.zippopotam.us/mx/{cp}", String.class, "06600"))
-                .thenReturn("{\"post code\":\"06600\",\"places\":[{\"place name\":\"Juarez\",\"state\":\"Distrito Federal\"}]}");
+        when(restTemplate.getForObject("https://apicp.softfortoday.com/api/v1/codigos_postales/{cp}", String.class, "06600"))
+                .thenReturn("{\"mensaje\":\"OK\",\"respuesta\":{\"codigos_postales\":[{\"codigo_postal\":\"06600\",\"asentamiento\":\"Juárez\",\"municipio\":\"Cuauhtémoc\",\"estado\":\"Ciudad de México\"}]}}");
 
         List<Map<String, String>> estados = service.obtenerEstados();
         assertEquals(1, estados.size());
@@ -57,6 +57,8 @@ class CatalogoRegistroServiceTest {
         assertEquals(true, cpRes.get("encontrado"));
         assertEquals("Ciudad de México", cpRes.get("estado"));
         assertEquals("09", cpRes.get("cveEstado"));
+        assertEquals("Cuauhtémoc", cpRes.get("municipio"));
+        assertEquals("015", cpRes.get("cveMunicipio"));
 
         List<Map<String, String>> colonias = service.obtenerColonias("09", "015");
         assertEquals("Juárez", colonias.get(0).get("nombre"));

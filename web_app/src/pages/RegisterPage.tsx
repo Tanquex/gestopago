@@ -97,6 +97,9 @@ export const RegisterPage: React.FC = () => {
     setTouched((prev) => ({ ...prev, [key]: true }));
   };
 
+  const filterLettersOnly = (val: string) =>
+    val.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]/g, '');
+
   const markTouched = (key: keyof typeof form) => {
     setTouched((prev) => ({ ...prev, [key]: true }));
   };
@@ -262,13 +265,23 @@ export const RegisterPage: React.FC = () => {
           setCpColonias(data.colonias || []);
           setSelectedCveEstado(data.cveEstado || '');
           setMunicipiosList(data.municipios || []);
+          setSelectedCveMunicipio(data.cveMunicipio || '');
           setCustomColoniaMode(false);
           setForm((prev) => ({
             ...prev,
             estado: data.estado || prev.estado,
+            municipio: data.municipio || prev.municipio,
             colonia: (data.colonias && data.colonias[0]) || prev.colonia,
           }));
-          setTouched((prev) => ({ ...prev, estado: true, colonia: true }));
+          setTouched((prev) => ({ ...prev, estado: true, municipio: true, colonia: true }));
+          if (data.cveEstado && data.cveMunicipio) {
+            registroCatalogApi
+              .fetchColonias(data.cveEstado, data.cveMunicipio)
+              .then((cols) => {
+                if (!cancelled) setInegiColonias(cols);
+              })
+              .catch(() => undefined);
+          }
         } else {
           setCpStatus('not_found');
           setCpColonias([]);
@@ -673,7 +686,7 @@ export const RegisterPage: React.FC = () => {
                 maxLength={52}
                 value={form.nombre}
                 onBlur={() => markTouched('nombre')}
-                onChange={(e) => update('nombre', e.target.value)}
+                onChange={(e) => update('nombre', filterLettersOnly(e.target.value))}
                 className={`${baseInput} ${fieldBorder('nombre', nombreVal)}`}
               />
               {renderFieldMsg('nombre', nombreVal)}
@@ -688,7 +701,7 @@ export const RegisterPage: React.FC = () => {
                 maxLength={52}
                 value={form.segundoNombre}
                 onBlur={() => markTouched('segundoNombre')}
-                onChange={(e) => update('segundoNombre', e.target.value)}
+                onChange={(e) => update('segundoNombre', filterLettersOnly(e.target.value))}
                 className={`${baseInput} ${fieldBorder('segundoNombre', segundoNombreVal)}`}
               />
               {renderFieldMsg('segundoNombre', segundoNombreVal)}
@@ -704,7 +717,7 @@ export const RegisterPage: React.FC = () => {
                 maxLength={52}
                 value={form.apellidoPaterno}
                 onBlur={() => markTouched('apellidoPaterno')}
-                onChange={(e) => update('apellidoPaterno', e.target.value)}
+                onChange={(e) => update('apellidoPaterno', filterLettersOnly(e.target.value))}
                 className={`${baseInput} ${fieldBorder('apellidoPaterno', paternoVal)}`}
               />
               {renderFieldMsg('apellidoPaterno', paternoVal)}
@@ -720,7 +733,7 @@ export const RegisterPage: React.FC = () => {
                 maxLength={52}
                 value={form.apellidoMaterno}
                 onBlur={() => markTouched('apellidoMaterno')}
-                onChange={(e) => update('apellidoMaterno', e.target.value)}
+                onChange={(e) => update('apellidoMaterno', filterLettersOnly(e.target.value))}
                 className={`${baseInput} ${fieldBorder('apellidoMaterno', maternoVal)}`}
               />
               {renderFieldMsg('apellidoMaterno', maternoVal)}
@@ -861,7 +874,7 @@ export const RegisterPage: React.FC = () => {
               {renderFieldMsg('codigoPostal', cpVal)}
               {cpStatus === 'found' && (
                 <p className="mt-1 text-[11px] font-semibold text-emerald-700">
-                  ✓ Código postal encontrado vía Zippopotam + INEGI ({cpColonias.length} colonias)
+                  ✓ Código postal encontrado ({form.municipio ? `${form.municipio}, ` : ''}{form.estado} • {mergedColonias.length} colonias)
                 </p>
               )}
             </div>
