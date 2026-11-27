@@ -162,8 +162,9 @@ class PagoServicioServiceTest {
         assertEquals("01", respuesta.getCodigoProveedor());
         assertEquals("291437188", respuesta.getFolioProveedor());
         assertEquals("100024988", respuesta.getAutorizacionProveedor());
-        assertNull(respuesta.getUpc());
-        assertNull(guardada.get().getUpc());
+        assertNotNull(respuesta.getUpc());
+        assertTrue(respuesta.getUpc().matches("^(?=.*[A-Z])(?=.*\\d)[A-Z0-9]{10}$"));
+        assertEquals(respuesta.getUpc(), guardada.get().getUpc());
         assertEquals(new BigDecimal("2400.00"), respuesta.getSaldoRestante());
         verify(cuentaRepository, times(1)).descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"));
         verify(ticketEmailService, times(1)).enviarTicketAsync(eq("carlos@example.com"), eq("Carlos"), any());
@@ -302,7 +303,8 @@ class PagoServicioServiceTest {
         assertEquals("RECHAZADA", rechazo.getEstatus());
         assertEquals("55", rechazo.getCodigoProveedor());
         assertEquals("-1", rechazo.getAutorizacionProveedor());
-        assertNull(rechazo.getUpc());
+        assertNotNull(rechazo.getUpc());
+        assertTrue(rechazo.getUpc().matches("^(?=.*[A-Z])(?=.*\\d)[A-Z0-9]{10}$"));
         assertEquals(new BigDecimal("2500.00"), rechazo.getSaldoRestante());
 
         String xmlAutMenosUnoCon01 = "<?xml version='1.0' encoding='UTF-8'?>"

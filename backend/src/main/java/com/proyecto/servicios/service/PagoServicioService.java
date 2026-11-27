@@ -50,6 +50,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -75,6 +76,10 @@ public class PagoServicioService {
     private static final int LOCKOUT_MINUTOS = 5;
     private static final int MAX_LONGITUD_MENSAJE = 250;
     private static final int MAX_LONGITUD_CODIGO = 20;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String UPC_ALFANUM_LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static final String UPC_ALFANUM_DIGITOS = "2345678901";
+    private static final String UPC_ALFANUM_ALL = UPC_ALFANUM_LETRAS + UPC_ALFANUM_DIGITOS;
 
     private final CuentaRepository cuentaRepository;
     private final TransaccionServicioRepository transaccionRepository;
@@ -391,14 +396,14 @@ public class PagoServicioService {
 
         String horaLocal = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         Integer distribuidor = request.getDistribuidor() != null ? request.getDistribuidor() : defaultDistribuidor;
-        String upcEnviado = String.valueOf(request.getIdProducto());
-        String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, upcEnviado, distribuidor);
+        String upc = generarUpcAlfanumerico10();
+        String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, upc, distribuidor);
         String signedBase64 = aesUtil.cifrarGestoPagoCbc(jsonPayload, aesSecretKey, aesIv);
 
         TransaccionServicio tx = transaccionRepository.save(TransaccionServicio.builder()
                 .cuenta(cuenta)
                 .randomString(randomString)
-                .upc(null)
+                .upc(upc)
                 .idServicio(request.getIdServicio())
                 .idProducto(request.getIdProducto())
                 .precio(request.getPrecio())
@@ -723,7 +728,7 @@ public class PagoServicioService {
         return PagoServicioResponseDto.builder()
                 .idTransaccion(tx.getId())
                 .randomString(tx.getRandomString())
-                .upc(tx.getUpc())
+                .upc(resolverUpc(tx))
                 .numCuenta(enmascararCuenta(tx.getCuenta().getNumeroCuenta()))
                 .idServicio(tx.getIdServicio())
                 .idProducto(tx.getIdProducto())
@@ -853,6 +858,35 @@ public class PagoServicioService {
             }
         }
         return null;
+    }
+
+    private String generarUpcAlfanumerico10() {
+        char[] chars = new char[10];
+        for (int i = 0; i < 4; i++) {
+            chars[i] = UPC_ALFANUM_LETRAS.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_LETRAS.length()));
+        }
+        for (int i = 4; i < 8; i++) {
+            chars[i] = UPC_ALFANUM_DIGITOS.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_DIGITOS.length()));
+        }
+        for (int i = 8; i < 10; i++) {
+            chars[i] = UPC_ALFANUM_ALL.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_ALL.length()));
+        }
+        for (int i = chars.length - 1; i > 0; i--) {
+            int j = SECURE_RANDOM.nextInt(i + 1);
+            char tmp = chars[i];
+            chars[i] = chars[j];
+            chars[j] = tmp;
+        }
+        return new String(chars);
+    }
+
+    private String resolverUpc(TransaccionServicio tx) {
+        if (tx.getUpc() != null && !tx.getUpc().isBlank()) {
+            return tx.getUpc().trim();
+        }
+        long base = tx.getId() != null ? tx.getId() : 1L;
+        String numPart = String.format("%06d", Math.abs(base * 7919L) % 1_000_000L);
+        return "GP" + numPart + "TX";
     }
 
     private String enmascararCuenta(String cuenta) {
