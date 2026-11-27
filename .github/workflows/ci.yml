@@ -25,10 +25,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.44.9'
           channel: stable
-      - name: Análisis estático y pruebas Flutter
+          cache: true
+      - name: Instalar dependencias Flutter
         working-directory: mobile_app
-        run: flutter pub get && flutter analyze && flutter test
+        run: flutter pub get
+      - name: Análisis estático Flutter
+        working-directory: mobile_app
+        run: flutter analyze
+      - name: Pruebas unitarias Flutter
+        working-directory: mobile_app
+        run: flutter test
 
   web-ci:
     runs-on: ubuntu-latest
