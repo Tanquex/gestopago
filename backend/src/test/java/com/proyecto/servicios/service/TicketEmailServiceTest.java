@@ -58,5 +58,9 @@ class TicketEmailServiceTest {
 
         ReflectionTestUtils.setField(service, "brevoApiKey", "xkeysib-demo");
         assertTrue(service.estaConfigurado());
+
+        ReflectionTestUtils.setField(service, "brevoApiKey", "");
+        ReflectionTestUtils.setField(service, "gmailWebhookUrl", "https://script.google.com/macros/s/demo/exec");
+        assertTrue(service.estaConfigurado());
     }
 }

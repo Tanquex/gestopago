@@ -53,6 +53,12 @@ public class TicketEmailService {
     @Value("${gestopago.mail.from:}")
     private String mailFrom;
 
+    @Value("${gestopago.mail.gmail-webhook-url:}")
+    private String gmailWebhookUrl;
+
+    @Value("${gestopago.mail.gmail-webhook-secret:}")
+    private String gmailWebhookSecret;
+
     @Value("${gestopago.mail.brevo-api-key:}")
     private String brevoApiKey;
 
@@ -64,12 +70,17 @@ public class TicketEmailService {
         this.mailSenderProvider = mailSenderProvider;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.httpClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
     }
 
     public TicketEmailService(ObjectProvider<JavaMailSender> mailSenderProvider) {
         this(mailSenderProvider, new ObjectMapper());
+    }
+
+    private boolean hasGmailWebhook() {
+        return gmailWebhookUrl != null && !gmailWebhookUrl.isBlank();
     }
 
     private boolean hasBrevoKey() {
@@ -88,7 +99,7 @@ public class TicketEmailService {
     }
 
     public boolean estaConfigurado() {
-        return hasBrevoKey() || hasResendKey() || hasSmtpConfig();
+        return hasGmailWebhook() || hasBrevoKey() || hasResendKey() || hasSmtpConfig();
     }
 
     public void enviarTicketAsync(String correoDestino, String nombreTitular, PagoServicioResponseDto ticket) {
@@ -126,7 +137,7 @@ public class TicketEmailService {
             return Map.of(
                     "enviado", false,
                     "correo", correoDestino,
-                    "mensaje", "Configura BREVO_API_KEY (HTTPS 443) o MAIL_PORT=2525 con MAIL_USERNAME/MAIL_PASSWORD en Render."
+                    "mensaje", "Configura GMAIL_WEBHOOK_URL (Apps Script HTTPS) o credenciales SMTP válidas en Render."
             );
         }
         try {
@@ -143,7 +154,7 @@ public class TicketEmailService {
                 return Map.of(
                         "enviado", false,
                         "correo", correoDestino.trim(),
-                        "mensaje", "Render Free bloquea puertos SMTP salientes (" + mailPort + "). Agrega BREVO_API_KEY (HTTPS 443) o usa MAIL_PORT=2525 en Render -> Environment."
+                        "mensaje", "Render Free bloquea puertos SMTP salientes (" + mailPort + "). Configura GMAIL_WEBHOOK_URL con Google Apps Script (HTTPS 443 desde tu Gmail) para enviar sin bloqueo."
                 );
             }
             return Map.of(
@@ -183,6 +194,10 @@ public class TicketEmailService {
         String html = construirHtmlTicket(nombreTitular, ticket);
         String remite = resolverRemitente();
 
+        if (hasGmailWebhook()) {
+            enviarViaGmailWebhook(correoDestino, subject, html);
+            return;
+        }
         if (hasBrevoKey()) {
             enviarViaBrevoApi(remite, correoDestino, nombreTitular, subject, html);
             return;
@@ -215,6 +230,35 @@ public class TicketEmailService {
             return mailUsername.trim();
         }
         return "onboarding@resend.dev";
+    }
+
+    private void enviarViaGmailWebhook(String correoDestino, String subject, String html)
+            throws IOException, InterruptedException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("secret", gmailWebhookSecret != null ? gmailWebhookSecret.trim() : "");
+        body.put("to", correoDestino);
+        body.put("subject", subject);
+        body.put("html", html);
+
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(gmailWebhookUrl.trim()))
+                .timeout(Duration.ofSeconds(15))
+                .header("content-type", "application/json")
+                .header("accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                .build();
+
+        HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() < 200 || res.statusCode() >= 300) {
+            throw new IOException("Gmail Apps Script HTTP " + res.statusCode() + ": " + res.body());
+        }
+        String respBody = res.body() != null ? res.body().trim() : "";
+        if (respBody.startsWith("<")) {
+            throw new IOException("Google Apps Script devolvió HTML (verifica acceso 'Cualquier persona' y autorización).");
+        }
+        if (respBody.contains("\"ok\":false") || respBody.contains("\"ok\": false")) {
+            throw new IOException("Gmail Apps Script rechazó el envío: " + respBody);
+        }
     }
 
     private void enviarViaBrevoApi(String remite,
@@ -275,6 +319,9 @@ public class TicketEmailService {
 
     private void sincronizarPropiedadesPuerto(JavaMailSender sender) {
         if (sender instanceof JavaMailSenderImpl impl) {
+            if (mailPassword != null && !mailPassword.isBlank()) {
+                impl.setPassword(mailPassword.replaceAll("\\s+", ""));
+            }
             Properties props = impl.getJavaMailProperties();
             props.put("mail.smtp.auth", "true");
             if (mailPort == 465) {
