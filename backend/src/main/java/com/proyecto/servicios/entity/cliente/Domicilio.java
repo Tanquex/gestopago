@@ -21,7 +21,7 @@ public class Domicilio {
     @Column(name = "calle", nullable = false, length = 150)
     private String calle;
 
-    @Column(name = "numero_exterior", nullable = false, length = 20)
+    @Column(name = "numero_exterior", length = 20)
     private String numeroExterior;
 
     @Column(name = "numero_interior", length = 20)

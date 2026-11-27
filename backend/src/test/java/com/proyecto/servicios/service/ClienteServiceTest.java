@@ -151,6 +151,51 @@ class ClienteServiceTest {
     }
 
     @Test
+    @DisplayName("Registrar cliente sin número exterior guarda domicilio con numeroExterior en null")
+    void testRegistrarCliente_SinNumeroExterior_Exitoso() {
+        requestValido.getDomicilio().setNumeroExterior("   ");
+
+        when(clienteRepository.existsByCurp(anyString())).thenReturn(false);
+        when(clienteRepository.existsByRfc(anyString())).thenReturn(false);
+        when(clienteRepository.existsByCorreo(anyString())).thenReturn(false);
+        when(usuarioRepository.existsByCorreo(anyString())).thenReturn(false);
+        when(clienteRepository.existsByTelefonoMovil(anyString())).thenReturn(false);
+
+        when(domicilioRepository.save(any(Domicilio.class))).thenAnswer(invocation -> {
+            Domicilio d = invocation.getArgument(0);
+            d.setId(11L);
+            return d;
+        });
+
+        when(clienteRepository.save(any(Cliente.class))).thenAnswer(invocation -> {
+            Cliente c = invocation.getArgument(0);
+            c.setId(2L);
+            return c;
+        });
+
+        when(generadorCuentaUtil.generarNumeroCuentaUnico()).thenReturn("4152849102938476");
+        when(cuentaRepository.save(any(Cuenta.class))).thenAnswer(invocation -> {
+            Cuenta cu = invocation.getArgument(0);
+            cu.setId(101L);
+            return cu;
+        });
+
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$encodedHashString12345");
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocation -> {
+            Usuario u = invocation.getArgument(0);
+            u.setId(201L);
+            return u;
+        });
+
+        ClienteResponseDto response = clienteService.registrarCliente(requestValido);
+
+        assertNotNull(response);
+        assertNotNull(response.getDomicilio());
+        assertNull(response.getDomicilio().getNumeroExterior());
+        verify(domicilioRepository).save(argThat(d -> d.getNumeroExterior() == null));
+    }
+
+    @Test
     @DisplayName("Rechazar registro si el cliente es menor de edad (< 18 años)")
     void testRegistrarCliente_MenorDeEdad_LanzaExcepcion() {
         requestValido.setFechaNacimiento(LocalDate.now().minusYears(16));

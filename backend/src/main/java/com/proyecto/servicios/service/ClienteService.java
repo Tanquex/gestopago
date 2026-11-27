@@ -114,7 +114,11 @@ public class ClienteService {
         // 3. Crear Domicilio y Cliente (sanitizando domicilio contra XSS)
         Domicilio domicilio = request.getDomicilio().toEntity();
         domicilio.setCalle(XssSanitizer.validarSinXss(domicilio.getCalle(), "calle"));
-        domicilio.setNumeroExterior(XssSanitizer.validarSinXss(domicilio.getNumeroExterior(), "numeroExterior"));
+        if (domicilio.getNumeroExterior() != null && !domicilio.getNumeroExterior().isBlank()) {
+            domicilio.setNumeroExterior(XssSanitizer.validarSinXss(domicilio.getNumeroExterior(), "numeroExterior"));
+        } else {
+            domicilio.setNumeroExterior(null);
+        }
         if (domicilio.getNumeroInterior() != null) {
             domicilio.setNumeroInterior(XssSanitizer.validarSinXss(domicilio.getNumeroInterior(), "numeroInterior"));
         }
@@ -286,7 +290,10 @@ public class ClienteService {
         if (request.getDomicilio() != null && cliente.getDomicilio() != null) {
             Domicilio dom = cliente.getDomicilio();
             if (request.getDomicilio().getCalle() != null) dom.setCalle(request.getDomicilio().getCalle().trim());
-            if (request.getDomicilio().getNumeroExterior() != null) dom.setNumeroExterior(request.getDomicilio().getNumeroExterior().trim());
+            if (request.getDomicilio().getNumeroExterior() != null) {
+                String numExt = request.getDomicilio().getNumeroExterior().trim();
+                dom.setNumeroExterior(numExt.isEmpty() ? null : numExt);
+            }
             if (request.getDomicilio().getNumeroInterior() != null) dom.setNumeroInterior(request.getDomicilio().getNumeroInterior().trim());
             if (request.getDomicilio().getColonia() != null) dom.setColonia(request.getDomicilio().getColonia().trim());
             if (request.getDomicilio().getMunicipio() != null) dom.setMunicipio(request.getDomicilio().getMunicipio().trim());

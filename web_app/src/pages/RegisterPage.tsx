@@ -130,7 +130,7 @@ export const RegisterPage: React.FC = () => {
   const rfcVal = validateRfc(form.rfc);
 
   const calleVal = validateAddressText(form.calle, 'Calle', 2, 150);
-  const numExtVal = validateAddressText(form.numeroExterior, 'Número exterior', 1, 20);
+  const numExtVal = validateAddressText(form.numeroExterior, 'Número exterior', 1, 20, false);
   const coloniaVal = validateAddressText(form.colonia, 'Colonia', 2, 100);
   const municipioVal = validateAddressText(form.municipio, 'Municipio / Alcaldía', 2, 100);
   const estadoVal = validateAddressText(form.estado, 'Estado', 2, 100);
@@ -483,7 +483,7 @@ export const RegisterPage: React.FC = () => {
         telefonoMovil: sanitizeInput(form.telefonoMovil),
         domicilio: {
           calle: sanitizeInput(form.calle),
-          numeroExterior: sanitizeInput(form.numeroExterior),
+          numeroExterior: sanitizeInput(form.numeroExterior) || undefined,
           colonia: sanitizeInput(form.colonia),
           municipio: sanitizeInput(form.municipio),
           estado: sanitizeInput(form.estado),
@@ -1017,13 +1017,13 @@ export const RegisterPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Número exterior *</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Número exterior (opcional)</label>
               <input
-                required
                 maxLength={20}
                 value={form.numeroExterior}
                 onBlur={() => markTouched('numeroExterior')}
                 onChange={(e) => update('numeroExterior', e.target.value)}
+                placeholder="Ej. 222 o déjalo vacío si es S/N"
                 className={`${baseInput} ${fieldBorder('numeroExterior', numExtVal)}`}
               />
               {renderFieldMsg('numeroExterior', numExtVal)}

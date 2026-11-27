@@ -463,9 +463,12 @@ class _RegisterPageState extends State<RegisterPage> {
     return null;
   }
 
-  String? _validateText(String? v, String label, int min, int max) {
+  String? _validateText(String? v, String label, int min, int max, {bool required = true}) {
     final val = v?.trim() ?? '';
     if (_xssPattern.hasMatch(v ?? '')) return 'Caracteres XSS no permitidos en $label';
+    if (val.isEmpty) {
+      return required ? '$label es obligatorio' : null;
+    }
     if (val.length < min || val.length > max) return '$label debe tener entre $min y $max caracteres';
     return null;
   }
@@ -569,7 +572,8 @@ class _RegisterPageState extends State<RegisterPage> {
       'telefonoMovil': _telCtrl.text.trim(),
       'domicilio': {
         'calle': _calleCtrl.text.trim(),
-        'numeroExterior': _numExtCtrl.text.trim(),
+        if (_numExtCtrl.text.trim().isNotEmpty)
+          'numeroExterior': _numExtCtrl.text.trim(),
         'colonia': coloniaFinal,
         'municipio': _municipioNombre,
         'estado': _estadoNombre,
@@ -961,8 +965,12 @@ class _RegisterPageState extends State<RegisterPage> {
                                   controller: _numExtCtrl,
                                   autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 20,
-                                  decoration: const InputDecoration(labelText: 'Número exterior *', counterText: ''),
-                                  validator: (v) => _validateText(v, 'Número exterior', 1, 20),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Número exterior (opcional)',
+                                    hintText: 'Déjalo vacío si es S/N',
+                                    counterText: '',
+                                  ),
+                                  validator: (v) => _validateText(v, 'Número exterior', 1, 20, required: false),
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(

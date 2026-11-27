@@ -158,13 +158,14 @@ export function validateAddressText(
   label: string,
   min = 2,
   max = 100,
+  required = true,
 ): FieldValidationResult {
   const xss = checkXss(value, label);
   if (xss) return xss;
 
   const trimmed = value.trim();
   if (!trimmed) {
-    return { valid: false, error: `${label} es obligatorio.` };
+    return required ? { valid: false, error: `${label} es obligatorio.` } : { valid: true };
   }
   if (trimmed.length < min || trimmed.length > max) {
     return { valid: false, error: `${label} debe tener entre ${min} y ${max} caracteres.` };

@@ -22,7 +22,6 @@ public class DomicilioDto {
     @Schema(example = "Av. Reforma")
     private String calle;
 
-    @NotBlank(message = "El número exterior es obligatorio")
     @Size(max = 20, message = "El número exterior no debe exceder 20 caracteres")
     @Schema(example = "222")
     private String numeroExterior;
@@ -72,7 +71,7 @@ public class DomicilioDto {
     public Domicilio toEntity() {
         return Domicilio.builder()
                 .calle(this.calle)
-                .numeroExterior(this.numeroExterior)
+                .numeroExterior(this.numeroExterior != null && !this.numeroExterior.isBlank() ? this.numeroExterior.trim() : null)
                 .numeroInterior(this.numeroInterior)
                 .colonia(this.colonia)
                 .municipio(this.municipio)
