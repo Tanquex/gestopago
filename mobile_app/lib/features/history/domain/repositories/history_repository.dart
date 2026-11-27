@@ -19,5 +19,6 @@ abstract class HistoryRepository {
     required String numCuenta,
     int page = 0,
     int size = 10,
+    String? estatus,
   });
 }

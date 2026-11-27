@@ -117,7 +117,8 @@ public class TicketEmailService {
         String remite = (mailFrom != null && !mailFrom.isBlank()) ? mailFrom.trim() : mailUsername.trim();
         helper.setFrom(remite);
         helper.setTo(correoDestino);
-        helper.setSubject("Comprobante Digital GestoPago - " + safeText(ticket.getNombreProducto()));
+        helper.setSubject("Comprobante Digital GestoPago (" + safeText(ticket.getEstatus()) + ") - "
+                + safeText(ticket.getNombreProducto()));
         helper.setText(construirHtmlTicket(nombreTitular, ticket), true);
         sender.send(message);
     }
@@ -145,6 +146,11 @@ public class TicketEmailService {
         String folio = (tx.getFolioProveedor() != null && !tx.getFolioProveedor().isBlank())
                 ? tx.getFolioProveedor()
                 : safeText(tx.getRandomString());
+        boolean rechazada = "RECHAZADA".equalsIgnoreCase(tx.getEstatus());
+        String statusColor = rechazada ? "#fca5a5" : "#6ee7b7";
+        String statusLabel = rechazada
+                ? "Operación RECHAZADA (no se descontó saldo)"
+                : "Operación " + safeText(tx.getEstatus());
         String upcRow = (tx.getUpc() != null && !tx.getUpc().isBlank())
                 ? filaHtml("UPC", escapeHtml(tx.getUpc()))
                 : "";
@@ -153,6 +159,12 @@ public class TicketEmailService {
                 : "";
         String titularRow = (nombreTitular != null && !nombreTitular.isBlank())
                 ? filaHtml("Titular", escapeHtml(nombreTitular))
+                : "";
+        String codigoRow = rechazada
+                ? filaHtml("Código proveedor", escapeHtml(safeText(tx.getCodigoProveedor())))
+                : "";
+        String motivoRow = rechazada && tx.getMensajeProveedor() != null && !tx.getMensajeProveedor().isBlank()
+                ? filaHtml("Motivo del proveedor", escapeHtml(tx.getMensajeProveedor().trim()))
                 : "";
 
         return """
@@ -163,11 +175,13 @@ public class TicketEmailService {
                     <div style="background:#0b1120;color:#ffffff;padding:22px 24px;">
                       <div style="font-size:12px;color:#cbd5e1;font-weight:700;">GestoPago • Comprobante Digital</div>
                       <div style="font-size:28px;font-weight:800;margin-top:8px;">%s</div>
-                      <div style="font-size:13px;color:#6ee7b7;margin-top:4px;font-weight:700;">Operación %s</div>
+                      <div style="font-size:13px;color:%s;margin-top:4px;font-weight:700;">%s</div>
                       <div style="font-size:11px;color:#94a3b8;margin-top:6px;">%s</div>
                     </div>
                     <div style="padding:20px 24px;">
                       <table style="width:100%%;border-collapse:collapse;font-size:13px;">
+                        %s
+                        %s
                         %s
                         %s
                         %s
@@ -184,7 +198,8 @@ public class TicketEmailService {
                 </html>
                 """.formatted(
                 escapeHtml(monto),
-                escapeHtml(safeText(tx.getEstatus())),
+                statusColor,
+                escapeHtml(statusLabel),
                 escapeHtml(fecha),
                 titularRow,
                 filaHtml("Servicio", escapeHtml(safeText(tx.getNombreServicio()))),
@@ -193,6 +208,8 @@ public class TicketEmailService {
                 filaHtml("Número / Referencia", escapeHtml(safeText(tx.getTelefonoReferencia()))),
                 filaHtml("Folio proveedor", escapeHtml(folio)),
                 filaHtml("No. Autorización", escapeHtml(safeText(tx.getAutorizacionProveedor()))),
+                codigoRow,
+                motivoRow,
                 upcRow,
                 pinRow
         );

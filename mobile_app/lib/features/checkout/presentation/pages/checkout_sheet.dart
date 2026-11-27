@@ -191,6 +191,9 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                   context.read<AuthCubit>().updateSaldo(state.result.saldoRestante);
                   widget.onSuccess();
                   Navigator.of(context).pop(state.result);
+                } else if (state is CheckoutRejected) {
+                  widget.onSuccess();
+                  Navigator.of(context).pop(state.result);
                 }
               },
               builder: (context, state) {
@@ -478,8 +481,14 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                         const SizedBox(height: 4),
                         FilledButton.icon(
                           onPressed: (isProcessing || !_isReferenceValid) ? null : _payWithFaceId,
-                          icon: const Icon(Icons.fingerprint_rounded, size: 20),
-                          label: const Text('Autorizar y Pagar con Biometría'),
+                          icon: isProcessing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.fingerprint_rounded, size: 20),
+                          label: Text(isProcessing ? 'Procesando pago...' : 'Autorizar y Pagar con Biometría'),
                         ),
                       ],
                     ],

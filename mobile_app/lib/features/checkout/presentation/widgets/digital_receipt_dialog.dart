@@ -80,6 +80,28 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
     final upc = (tx.upc ?? '').trim();
     final folio = tx.folioProveedor ?? tx.randomString;
     final fechaTxt = dateFmt.format(tx.fechaTransaccion ?? DateTime.now());
+    final isRejected = tx.isRejected;
+    final isUncertain = tx.isUncertain;
+    final statusBadgeColor = isRejected
+        ? const Color(0xFFEF4444).withValues(alpha: 0.22)
+        : isUncertain
+            ? const Color(0xFFF59E0B).withValues(alpha: 0.22)
+            : const Color(0xFF10B981).withValues(alpha: 0.2);
+    final statusTextColor = isRejected
+        ? const Color(0xFFFCA5A5)
+        : isUncertain
+            ? const Color(0xFFFDE68A)
+            : const Color(0xFF6EE7B7);
+    final statusIcon = isRejected
+        ? Icons.cancel_rounded
+        : isUncertain
+            ? Icons.schedule_rounded
+            : Icons.check_circle_rounded;
+    final statusLabel = isRejected
+        ? (showRemainingBalance ? 'Pago rechazado' : 'Operación rechazada')
+        : isUncertain
+            ? 'En revisión'
+            : (showRemainingBalance ? 'Pago confirmado' : 'Operación exitosa');
 
     return Dialog(
       backgroundColor: Colors.white,
@@ -129,20 +151,20 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                        color: statusBadgeColor,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.check_circle_rounded, size: 13, color: Color(0xFF34D399)),
+                          Icon(statusIcon, size: 13, color: statusTextColor),
                           const SizedBox(width: 5),
                           Text(
-                            showRemainingBalance ? 'Pago confirmado' : 'Operación exitosa',
-                            style: const TextStyle(
+                            statusLabel,
+                            style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF6EE7B7),
+                              color: statusTextColor,
                             ),
                           ),
                         ],
@@ -263,12 +285,63 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                               ),
                             ),
                           ],
+                          if (isRejected) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(11),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFFECACA)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text(
+                                        'No se descontó saldo de tu cuenta',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF991B1B),
+                                        ),
+                                      ),
+                                      if (tx.codigoProveedor != null && tx.codigoProveedor!.isNotEmpty)
+                                        Text(
+                                          'Cód. ${tx.codigoProveedor}',
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFFB91C1C),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  if (tx.mensajeProveedor != null && tx.mensajeProveedor!.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      tx.mensajeProveedor!,
+                                      style: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                        color: Color(0xFF991B1B),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
                           if (showRemainingBalance) ...[
                             const Divider(height: 18, color: Color(0xFFE2E8F0)),
                             _ReceiptRow(
-                              label: 'Saldo restante',
+                              label: isRejected ? 'Saldo sin cambios' : 'Saldo restante',
                               value: currency.format(tx.saldoRestante),
-                              valueColor: const Color(0xFF059669),
+                              valueColor: isRejected ? const Color(0xFF334155) : const Color(0xFF059669),
                             ),
                           ],
                         ],
@@ -362,12 +435,15 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                             onPressed: () {
                               final resumen = [
                                 'COMPROBANTE DIGITAL GESTOPAGO',
+                                'Estado: ${tx.estatus}',
                                 'Fecha: $fechaTxt',
                                 'Servicio: ${tx.nombreServicio} - ${tx.nombreProducto}',
                                 'Importe: ${currency.format(tx.precio)}',
                                 'Referencia: ${tx.telefonoReferencia}',
                                 'Folio: $folio',
                                 'Autorización: ${tx.autorizacionProveedor ?? "N/A"}',
+                                if (isRejected && tx.codigoProveedor != null) 'Código proveedor: ${tx.codigoProveedor}',
+                                if (isRejected && tx.mensajeProveedor != null) 'Motivo: ${tx.mensajeProveedor}',
                                 if (upc.isNotEmpty) 'UPC: $upc',
                                 if (tx.pinDigital != null) 'PIN Digital: ${tx.pinDigital}',
                               ].join('\n');

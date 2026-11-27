@@ -44,6 +44,7 @@ class PaymentResult extends Equatable {
   });
 
   bool get isSuccess => estatus.toUpperCase() == 'EXITOSA';
+  bool get isRejected => estatus.toUpperCase() == 'RECHAZADA';
   bool get isUncertain => estatus.toUpperCase() == 'EN_REVISION';
 
   @override

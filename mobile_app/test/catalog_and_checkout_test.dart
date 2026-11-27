@@ -149,5 +149,52 @@ void main() {
 
       expect(cubit.state, isA<CheckoutUncertain>());
     });
+
+    test('un rechazo con autorizacion -1 pasa a CheckoutRejected para generar ticket rechazado', () async {
+      final repo = MockCheckoutRepository();
+      when(() => repo.processPayment(
+            numCuenta: any(named: 'numCuenta'),
+            idServicio: any(named: 'idServicio'),
+            idProducto: any(named: 'idProducto'),
+            precio: any(named: 'precio'),
+            telefonoReferencia: any(named: 'telefonoReferencia'),
+            bandera: any(named: 'bandera'),
+            randomString: any(named: 'randomString'),
+            pin: any(named: 'pin'),
+            codigoOtp: any(named: 'codigoOtp'),
+            faceIdProof: any(named: 'faceIdProof'),
+          )).thenAnswer((_) async => const PaymentResult(
+            idTransaccion: 99,
+            randomString: 'GP-RECHAZO-1',
+            numCuenta: '4152********2222',
+            idServicio: 133,
+            idProducto: 582,
+            nombreServicio: 'Telcel',
+            nombreProducto: 'Recarga Telcel \$100',
+            precio: 100.0,
+            saldoRestante: 15000.0,
+            telefonoReferencia: '11******11',
+            estatus: 'RECHAZADA',
+            codigoProveedor: '55',
+            mensajeProveedor: 'IP no autorizada',
+            autorizacionProveedor: '-1',
+          ));
+
+      final cubit = CheckoutCubit(repository: repo);
+      await cubit.executePurchase(
+        numCuenta: '4152000011112222',
+        idServicio: 133,
+        idProducto: 582,
+        precio: 100.0,
+        telefonoReferencia: '1111111111',
+        bandera: 'SIN_REFERENCIA',
+        codigoOtp: '123456',
+      );
+
+      expect(cubit.state, isA<CheckoutRejected>());
+      final state = cubit.state as CheckoutRejected;
+      expect(state.result.autorizacionProveedor, '-1');
+      expect(state.result.isRejected, isTrue);
+    });
   });
 }

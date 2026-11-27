@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Copy, Mail, Printer, ShieldCheck, X } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Copy, Mail, Printer, ShieldCheck, X, XCircle } from 'lucide-react';
 import { apiClient } from '../core/api/apiClient';
 import { PaymentResult } from '../core/types';
 
@@ -79,6 +79,8 @@ export const DigitalReceiptModal: React.FC<Props> = ({
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailStatus, setEmailStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
+  const isRejected = tx.estatus === 'RECHAZADA';
+  const isUncertain = tx.estatus === 'EN_REVISION';
   const upc = (tx.upc || '').trim();
   const folio = tx.folioProveedor || tx.randomString;
   const formattedAmount = new Intl.NumberFormat('es-MX', {
@@ -136,9 +138,13 @@ export const DigitalReceiptModal: React.FC<Props> = ({
       `Referencia/Número: ${tx.telefonoReferencia}`,
       `Folio: ${folio}`,
       `Autorización: ${tx.autorizacionProveedor || 'N/A'}`,
+      isRejected && tx.codigoProveedor ? `Código proveedor: ${tx.codigoProveedor}` : null,
+      isRejected && tx.mensajeProveedor ? `Motivo: ${tx.mensajeProveedor}` : null,
       upc ? `UPC: ${upc}` : null,
       tx.pinDigital ? `PIN Digital: ${tx.pinDigital}` : null,
-      mode === 'success' ? `Saldo restante: ${formattedBalance}` : null,
+      mode === 'success'
+        ? `${isRejected ? 'Saldo sin cambios' : 'Saldo restante'}: ${formattedBalance}`
+        : null,
     ]
       .filter(Boolean)
       .join('\n');
@@ -161,8 +167,8 @@ export const DigitalReceiptModal: React.FC<Props> = ({
           body { font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #0f172a; }
           .ticket { max-width: 360px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px; }
           .head { text-align: center; border-bottom: 1px dashed #cbd5e1; padding-bottom: 14px; }
-          .badge { display: inline-block; background: #ecfdf5; color: #047857; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-          .amount { font-size: 28px; font-weight: 800; color: #047857; margin: 8px 0 2px; }
+          .badge { display: inline-block; background: ${isRejected ? '#fef2f2' : '#ecfdf5'}; color: ${isRejected ? '#be123c' : '#047857'}; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+          .amount { font-size: 28px; font-weight: 800; color: ${isRejected ? '#be123c' : '#047857'}; margin: 8px 0 2px; }
           .row { display: flex; justify-content: space-between; font-size: 12px; padding: 5px 0; }
           .lbl { color: #64748b; }
           .val { font-weight: 700; font-family: monospace; }
@@ -175,7 +181,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             <div style="font-weight:800;font-size:15px;">GestoPago • Comprobante Digital</div>
             <div style="font-size:11px;color:#64748b;margin-top:2px;">${formattedDate}</div>
             <div class="amount">${formattedAmount}</div>
-            <span class="badge">OPERACIÓN EXITOSA</span>
+            <span class="badge">${isRejected ? 'OPERACIÓN RECHAZADA (SIN CARGO)' : 'OPERACIÓN EXITOSA'}</span>
           </div>
           <div style="margin-top:12px;">
             <div class="row"><span class="lbl">Servicio</span><span class="val">${tx.nombreServicio}</span></div>
@@ -185,6 +191,8 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             <div class="row"><span class="lbl">Referencia</span><span class="val">${tx.telefonoReferencia}</span></div>
             <div class="row"><span class="lbl">Folio</span><span class="val">${folio}</span></div>
             <div class="row"><span class="lbl">Autorización</span><span class="val">${tx.autorizacionProveedor || 'N/A'}</span></div>
+            ${isRejected && tx.codigoProveedor ? `<div class="row"><span class="lbl">Código proveedor</span><span class="val">${tx.codigoProveedor}</span></div>` : ''}
+            ${isRejected && tx.mensajeProveedor ? `<div style="margin-top:8px;padding:8px;border-radius:8px;background:#fef2f2;color:#9f1239;font-size:11px;"><strong>Motivo:</strong> ${tx.mensajeProveedor}</div>` : ''}
             ${upc ? `<div class="row"><span class="lbl">UPC</span><span class="val">${upc}</span></div>` : ''}
             ${tx.pinDigital ? `<div class="row"><span class="lbl">PIN Digital</span><span class="val">${tx.pinDigital}</span></div>` : ''}
           </div>
@@ -221,9 +229,31 @@ export const DigitalReceiptModal: React.FC<Props> = ({
 
           <div className="mt-4 flex items-center justify-between gap-3">
             <div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-500/30">
-                <CheckCircle2 className="h-3 w-3" />
-                {mode === 'success' ? 'Pago confirmado' : 'Operación aprobada'}
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ${
+                  isRejected
+                    ? 'bg-rose-500/20 text-rose-300 ring-rose-500/30'
+                    : isUncertain
+                      ? 'bg-amber-500/20 text-amber-300 ring-amber-500/30'
+                      : 'bg-emerald-500/20 text-emerald-300 ring-emerald-500/30'
+                }`}
+              >
+                {isRejected ? (
+                  <XCircle className="h-3 w-3" />
+                ) : isUncertain ? (
+                  <Clock className="h-3 w-3" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3" />
+                )}
+                {isRejected
+                  ? mode === 'success'
+                    ? 'Pago rechazado'
+                    : 'Operación rechazada'
+                  : isUncertain
+                    ? 'En revisión'
+                    : mode === 'success'
+                      ? 'Pago confirmado'
+                      : 'Operación aprobada'}
               </span>
               <p className="mt-2 text-3xl font-extrabold tracking-tight tabular-nums">
                 {formattedAmount}
@@ -321,10 +351,34 @@ export const DigitalReceiptModal: React.FC<Props> = ({
               </div>
             )}
 
+            {isRejected && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-rose-900">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-rose-800">No se descontó saldo de tu cuenta</span>
+                  {tx.codigoProveedor && (
+                    <span className="rounded-md bg-rose-100 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-800">
+                      Cód. {tx.codigoProveedor}
+                    </span>
+                  )}
+                </div>
+                {tx.mensajeProveedor && (
+                  <p className="mt-1.5 break-words font-mono text-[11px] leading-snug text-rose-800">
+                    {tx.mensajeProveedor}
+                  </p>
+                )}
+              </div>
+            )}
+
             {mode === 'success' && (
               <div className="flex items-center justify-between border-t border-slate-100 pt-2.5">
-                <span className="font-semibold text-slate-600">Saldo restante</span>
-                <span className="font-extrabold text-emerald-700 tabular-nums">
+                <span className="font-semibold text-slate-600">
+                  {isRejected ? 'Saldo sin cambios' : 'Saldo restante'}
+                </span>
+                <span
+                  className={`font-extrabold tabular-nums ${
+                    isRejected ? 'text-slate-700' : 'text-emerald-700'
+                  }`}
+                >
                   {formattedBalance}
                 </span>
               </div>

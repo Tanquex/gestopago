@@ -321,7 +321,7 @@ class PagoServicioServiceTest {
         assertEquals("RECHAZADA", rechazo2.getEstatus());
         assertEquals("-1", rechazo2.getAutorizacionProveedor());
         verify(cuentaRepository, never()).descontarSaldoSiSuficiente(anyString(), any(BigDecimal.class));
-        verify(ticketEmailService, never()).enviarTicketAsync(anyString(), anyString(), any());
+        verify(ticketEmailService, times(2)).enviarTicketAsync(eq("carlos@example.com"), eq("Carlos"), any());
     }
 
     @Test

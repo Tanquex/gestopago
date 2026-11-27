@@ -64,6 +64,7 @@ export const DashboardPage: React.FC = () => {
   const [syncBusy, setSyncBusy] = useState(false);
 
   const [history, setHistory] = useState<PaymentResult[]>([]);
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'EXITOSA' | 'RECHAZADA'>('ALL');
   const [histPage, setHistPage] = useState(0);
   const [histTotalPages, setHistTotalPages] = useState(1);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -150,13 +151,13 @@ export const DashboardPage: React.FC = () => {
   );
 
   const loadHistory = useCallback(
-    async (page = 0) => {
+    async (page = 0, filter: 'ALL' | 'EXITOSA' | 'RECHAZADA' = historyFilter) => {
       if (!session?.numCuenta) return;
       setHistoryLoading(true);
       try {
         const res = await apiClient.post('/pagos/consultar', {
           numCuenta: session.numCuenta,
-          estatus: 'EXITOSA',
+          ...(filter !== 'ALL' ? { estatus: filter } : {}),
           pagina: page,
           tamanoPagina: 10,
           ordenarPor: 'fechaCreacion',
@@ -169,7 +170,7 @@ export const DashboardPage: React.FC = () => {
         setHistoryLoading(false);
       }
     },
-    [session?.numCuenta],
+    [session?.numCuenta, historyFilter],
   );
 
   useEffect(() => {
@@ -324,18 +325,20 @@ export const DashboardPage: React.FC = () => {
         setPurchaseOutcome(null);
         setSuccessPopupTx(tx);
       } else if (tx.estatus === 'EN_REVISION') {
+        loadHistory(0);
         setPurchaseOutcome({
           type: 'uncertain',
           message: tx.mensajeProveedor || 'Transacción en revisión pendiente de conciliar.',
           detail: tx,
         });
       } else {
-        const authInfo = tx.autorizacionProveedor ? ` (Autorización: ${tx.autorizacionProveedor})` : '';
-        setPurchaseOutcome({
-          type: 'error',
-          message: `${tx.mensajeProveedor || 'Pago rechazado por GestoPago.'}${authInfo}`,
-          detail: tx,
-        });
+        loadHistory(0);
+        setSelectedProduct(null);
+        setOtpCode('');
+        setReferencia('');
+        setRefTouched(false);
+        setPurchaseOutcome(null);
+        setSuccessPopupTx(tx);
       }
     } catch (err: unknown) {
       const axiosErr = err as { code?: string; response?: { status?: number; data?: Record<string, unknown> } };
@@ -362,7 +365,7 @@ export const DashboardPage: React.FC = () => {
       const res = await apiClient.post<PaymentResult>('/pagos/confirmar', { idTransaccion });
       const tx = res.data;
       loadSessionStatus();
-      if (tx.estatus === 'EXITOSA') {
+      if (tx.estatus === 'EXITOSA' || tx.estatus === 'RECHAZADA') {
         loadHistory(0);
         setSelectedProduct(null);
         setOtpCode('');
@@ -725,21 +728,50 @@ export const DashboardPage: React.FC = () => {
 
           {tab === 'history' && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-                    Historial de Compras Exitosas
+                    Historial de Operaciones
                   </h2>
-                  <p className="text-xs text-slate-500">Toca una operación para abrir tu comprobante digital</p>
+                  <p className="text-xs text-slate-500">
+                    Consulta pagos aceptados y rechazados; toca una operación para abrir su comprobante digital
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => loadHistory(histPage)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  onClick={() => loadHistory(histPage, historyFilter)}
+                  className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
                   Refrescar
                 </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: 'ALL' as const, label: 'Todos' },
+                  { id: 'EXITOSA' as const, label: 'Aceptados' },
+                  { id: 'RECHAZADA' as const, label: 'Rechazados' },
+                ].map((opt) => {
+                  const active = historyFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setHistoryFilter(opt.id);
+                        loadHistory(0, opt.id);
+                      }}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
 
               {historyLoading ? (
@@ -750,7 +782,7 @@ export const DashboardPage: React.FC = () => {
                 </div>
               ) : history.length === 0 ? (
                 <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
-                  Aún no hay compras exitosas registradas en esta cuenta.
+                  No hay operaciones registradas para este filtro.
                 </div>
               ) : (
                 <>
@@ -762,70 +794,117 @@ export const DashboardPage: React.FC = () => {
                           <th className="px-4 py-3">Fecha</th>
                           <th className="px-4 py-3">Producto</th>
                           <th className="px-4 py-3">Referencia</th>
-                          <th className="px-4 py-3">Folio</th>
+                          <th className="px-4 py-3">Folio / Auth</th>
+                          <th className="px-4 py-3">Estado</th>
                           <th className="px-4 py-3 text-right">Importe</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {history.map((item) => (
-                          <tr
-                            key={item.idTransaccion}
-                            onClick={() => setDetailTx(item)}
-                            className="cursor-pointer transition hover:bg-slate-50"
-                          >
-                            <td className="px-4 py-3 text-xs text-slate-500">
-                              {item.fechaTransaccion
-                                ? new Date(item.fechaTransaccion).toLocaleString('es-MX')
-                                : '-'}
-                            </td>
-                            <td className="px-4 py-3">
-                              <p className="font-bold text-slate-900">{item.nombreProducto}</p>
-                              <p className="text-[11px] text-slate-500">{item.nombreServicio}</p>
-                            </td>
-                            <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                              {item.telefonoReferencia}
-                            </td>
-                            <td className="px-4 py-3 font-mono text-xs text-slate-600">
-                              {item.folioProveedor || item.randomString}
-                            </td>
-                            <td className="px-4 py-3 text-right font-extrabold text-emerald-700 tabular-nums">
-                              {formatMoney(item.precio)}
-                            </td>
-                          </tr>
-                        ))}
+                        {history.map((item) => {
+                          const isRej = item.estatus === 'RECHAZADA';
+                          const isRev = item.estatus === 'EN_REVISION';
+                          return (
+                            <tr
+                              key={item.idTransaccion}
+                              onClick={() => setDetailTx(item)}
+                              className="cursor-pointer transition hover:bg-slate-50"
+                            >
+                              <td className="px-4 py-3 text-xs text-slate-500">
+                                {item.fechaTransaccion
+                                  ? new Date(item.fechaTransaccion).toLocaleString('es-MX')
+                                  : '-'}
+                              </td>
+                              <td className="px-4 py-3">
+                                <p className="font-bold text-slate-900">{item.nombreProducto}</p>
+                                <p className="text-[11px] text-slate-500">{item.nombreServicio}</p>
+                              </td>
+                              <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                                {item.telefonoReferencia}
+                              </td>
+                              <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                                <p>{item.folioProveedor || item.randomString}</p>
+                                {item.autorizacionProveedor && (
+                                  <p className="text-[10px] text-slate-400">Auth: {item.autorizacionProveedor}</p>
+                                )}
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                    isRej
+                                      ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                                      : isRev
+                                        ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                                        : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                  }`}
+                                >
+                                  {isRej ? 'Rechazado' : isRev ? 'En revisión' : 'Aceptado'}
+                                </span>
+                              </td>
+                              <td
+                                className={`px-4 py-3 text-right font-extrabold tabular-nums ${
+                                  isRej ? 'text-rose-700' : isRev ? 'text-amber-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {formatMoney(item.precio)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
 
                   {/* Cards Móvil */}
                   <div className="space-y-2.5 md:hidden">
-                    {history.map((item) => (
-                      <button
-                        key={item.idTransaccion}
-                        type="button"
-                        onClick={() => setDetailTx(item)}
-                        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-bold text-slate-900">
-                            {item.nombreProducto}
-                          </p>
-                          <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                            Folio {item.folioProveedor || item.randomString}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-sm font-extrabold text-emerald-700 tabular-nums">
-                            {formatMoney(item.precio)}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {item.fechaTransaccion
-                              ? new Date(item.fechaTransaccion).toLocaleDateString('es-MX')
-                              : ''}
-                          </p>
-                        </div>
-                      </button>
-                    ))}
+                    {history.map((item) => {
+                      const isRej = item.estatus === 'RECHAZADA';
+                      const isRev = item.estatus === 'EN_REVISION';
+                      return (
+                        <button
+                          key={item.idTransaccion}
+                          type="button"
+                          onClick={() => setDetailTx(item)}
+                          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="truncate text-sm font-bold text-slate-900">
+                                {item.nombreProducto}
+                              </p>
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  isRej
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : isRev
+                                      ? 'bg-amber-50 text-amber-700'
+                                      : 'bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {isRej ? 'Rechazado' : isRev ? 'Revisión' : 'Aceptado'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                              Folio {item.folioProveedor || item.randomString}
+                              {item.autorizacionProveedor ? ` • Auth ${item.autorizacionProveedor}` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p
+                              className={`text-sm font-extrabold tabular-nums ${
+                                isRej ? 'text-rose-700' : isRev ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              {formatMoney(item.precio)}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              {item.fechaTransaccion
+                                ? new Date(item.fechaTransaccion).toLocaleDateString('es-MX')
+                                : ''}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </>
               )}
@@ -1138,8 +1217,17 @@ export const DashboardPage: React.FC = () => {
                   onClick={() => setFacePayOpen(true)}
                   className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <ScanFace className="h-4 w-4 text-emerald-400" />
-                  Autorizar y Pagar con Face ID
+                  {purchaseBusy ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 animate-spin text-emerald-400" />
+                      Procesando pago...
+                    </>
+                  ) : (
+                    <>
+                      <ScanFace className="h-4 w-4 text-emerald-400" />
+                      Autorizar y Pagar con Face ID
+                    </>
+                  )}
                 </button>
               )}
             </div>

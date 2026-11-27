@@ -18,15 +18,17 @@ class HistoryLoaded extends HistoryState {
   final List<PaymentResult> purchases;
   final int page;
   final int totalPages;
+  final String? activeFilter;
 
   const HistoryLoaded({
     required this.purchases,
     required this.page,
     required this.totalPages,
+    this.activeFilter,
   });
 
   @override
-  List<Object?> get props => [purchases, page, totalPages];
+  List<Object?> get props => [purchases, page, totalPages, activeFilter];
 }
 
 class HistoryError extends HistoryState {
@@ -38,20 +40,41 @@ class HistoryError extends HistoryState {
 
 class HistoryCubit extends Cubit<HistoryState> {
   final HistoryRepository _repo;
+  String? _currentFilter;
 
   HistoryCubit({required HistoryRepository repository})
       : _repo = repository,
         super(HistoryInitial());
 
-  Future<void> loadHistory({required String numCuenta, int page = 0}) async {
+  String? get currentFilter => _currentFilter;
+
+  Future<void> loadHistory({
+    required String numCuenta,
+    int page = 0,
+    String? estatus,
+    bool updateFilter = false,
+  }) async {
+    if (updateFilter) {
+      _currentFilter = estatus;
+    }
+    final activeFilter = updateFilter ? estatus : _currentFilter;
     emit(HistoryLoading());
     try {
-      final res = await _repo.getSuccessfulPurchases(numCuenta: numCuenta, page: page);
-      emit(HistoryLoaded(purchases: res.items, page: res.page, totalPages: res.totalPages));
+      final res = await _repo.getSuccessfulPurchases(
+        numCuenta: numCuenta,
+        page: page,
+        estatus: activeFilter,
+      );
+      emit(HistoryLoaded(
+        purchases: res.items,
+        page: res.page,
+        totalPages: res.totalPages,
+        activeFilter: activeFilter,
+      ));
     } on AppException catch (e) {
       emit(HistoryError(e.message));
     } catch (_) {
-      emit(const HistoryError('No fue posible consultar el historial de compras.'));
+      emit(const HistoryError('No fue posible consultar el historial de operaciones.'));
     }
   }
 }

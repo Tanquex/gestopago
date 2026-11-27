@@ -180,7 +180,7 @@ public class PagoServicioService {
         if (respuesta == null) {
             throw new IllegalStateException("Error al liquidar la transacción de pago");
         }
-        if (ESTATUS_EXITOSA.equals(respuesta.getEstatus())) {
+        if (ESTATUS_EXITOSA.equals(respuesta.getEstatus()) || ESTATUS_RECHAZADA.equals(respuesta.getEstatus())) {
             enviarTicketSiDisponible(preparado.correoTitular(), preparado.nombreTitular(), respuesta);
         }
         return respuesta;
@@ -237,8 +237,10 @@ public class PagoServicioService {
     public Map<String, Object> enviarTicketPorCorreo(Long idTransaccion, String correoAutenticado) {
         TransaccionServicio tx = cargarTransaccion(idTransaccion);
         validarPropietarioCuenta(tx.getCuenta(), correoAutenticado);
-        if (!ESTATUS_EXITOSA.equalsIgnoreCase(tx.getEstatus())) {
-            throw new ValidacionNegocioException("Solo es posible enviar por correo comprobantes de operaciones exitosas.");
+        if (!ESTATUS_EXITOSA.equalsIgnoreCase(tx.getEstatus())
+                && !ESTATUS_RECHAZADA.equalsIgnoreCase(tx.getEstatus())) {
+            throw new ValidacionNegocioException(
+                    "Solo es posible enviar por correo comprobantes de operaciones finalizadas (exitosas o rechazadas).");
         }
         PagoServicioResponseDto dto = enriquecerRespuesta(tx);
         String correoDestino = resolverCorreoTitular(tx.getCuenta(), correoAutenticado);

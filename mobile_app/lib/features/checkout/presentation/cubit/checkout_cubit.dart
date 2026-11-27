@@ -27,6 +27,13 @@ class CheckoutSuccess extends CheckoutState {
   List<Object?> get props => [result];
 }
 
+class CheckoutRejected extends CheckoutState {
+  final PaymentResult result;
+  const CheckoutRejected(this.result);
+  @override
+  List<Object?> get props => [result];
+}
+
 class CheckoutUncertain extends CheckoutState {
   final String message;
   final int? idTransaccion;
@@ -94,9 +101,7 @@ class CheckoutCubit extends Cubit<CheckoutState> {
           idTransaccion: result.idTransaccion,
         ));
       } else {
-        final aut = (result.autorizacionProveedor ?? '').trim();
-        final autInfo = aut.isNotEmpty ? ' (Autorización: $aut)' : '';
-        emit(CheckoutFailure('${result.mensajeProveedor ?? 'Pago rechazado por el proveedor.'}$autInfo'));
+        emit(CheckoutRejected(result));
       }
     } on UncertainTransactionException catch (e) {
       emit(CheckoutUncertain(e.message));
@@ -117,8 +122,13 @@ class CheckoutCubit extends Cubit<CheckoutState> {
       final result = await _repo.confirmTransaction(idTransaccion);
       if (result.isSuccess) {
         emit(CheckoutSuccess(result));
+      } else if (result.isUncertain) {
+        emit(CheckoutUncertain(
+          result.mensajeProveedor ?? 'Operación en revisión pendiente de confirmar.',
+          idTransaccion: result.idTransaccion,
+        ));
       } else {
-        emit(CheckoutFailure(result.mensajeProveedor ?? 'La transacción no fue aplicada en GestoPago.'));
+        emit(CheckoutRejected(result));
       }
     } on AppException catch (e) {
       emit(CheckoutFailure(e.message));

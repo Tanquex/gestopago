@@ -13,11 +13,12 @@ class HistoryRepositoryImpl implements HistoryRepository {
     required String numCuenta,
     int page = 0,
     int size = 10,
+    String? estatus,
   }) async {
     try {
       final response = await _client.dio.post('/pagos/consultar', data: {
         'numCuenta': numCuenta,
-        'estatus': 'EXITOSA',
+        if (estatus != null && estatus.isNotEmpty) 'estatus': estatus,
         'pagina': page,
         'tamanoPagina': size,
         'ordenarPor': 'fechaCreacion',
