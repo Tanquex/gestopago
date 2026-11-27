@@ -1,5 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Clock, Copy, Mail, Printer, ShieldCheck, X, XCircle } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  Mail,
+  Printer,
+  ShieldCheck,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { apiClient } from '../core/api/apiClient';
 import { PaymentResult } from '../core/types';
 
@@ -30,6 +42,20 @@ function formatUpcChunks(upc: string): string {
     return `${upc.slice(0, mid)} ${upc.slice(mid)}`;
   }
   return upc;
+}
+
+function getFriendlyRejectionSummary(raw?: string): string {
+  if (!raw || !raw.trim()) {
+    return 'La operación fue rechazada por el proveedor.';
+  }
+  const clean = raw.trim();
+  if (/validIPS|isValid=false|validationCompleted=false/i.test(clean)) {
+    return 'Rechazada por el proveedor: validación de origen / IP no autorizada.';
+  }
+  if (clean.startsWith('{') || clean.length > 90) {
+    return 'La operación fue rechazada por el proveedor (Autorización -1).';
+  }
+  return clean;
 }
 
 function buildBarcodeBars(upc: string): Array<{ x: number; w: number }> {
@@ -78,10 +104,15 @@ export const DigitalReceiptModal: React.FC<Props> = ({
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailStatus, setEmailStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [showTechDetail, setShowTechDetail] = useState(false);
 
   const isRejected = tx.estatus === 'RECHAZADA';
   const isUncertain = tx.estatus === 'EN_REVISION';
   const upc = (tx.upc || '').trim();
+  const rawRejectionMsg = (tx.mensajeProveedor || '').trim();
+  const friendlyRejection = getFriendlyRejectionSummary(rawRejectionMsg);
+  const hasExpandableDetail =
+    isRejected && rawRejectionMsg.length > 0 && rawRejectionMsg !== friendlyRejection;
   const folio = tx.folioProveedor || tx.randomString;
   const formattedAmount = new Intl.NumberFormat('es-MX', {
     style: 'currency',
@@ -184,15 +215,16 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             <span class="badge">${isRejected ? 'OPERACIÓN RECHAZADA (SIN CARGO)' : 'OPERACIÓN EXITOSA'}</span>
           </div>
           <div style="margin-top:12px;">
+            ${clienteNombre ? `<div class="row"><span class="lbl">Titular</span><span class="val">${clienteNombre}</span></div>` : ''}
+            <div class="row"><span class="lbl">Fecha y hora</span><span class="val">${formattedDate}</span></div>
             <div class="row"><span class="lbl">Servicio</span><span class="val">${tx.nombreServicio}</span></div>
             <div class="row"><span class="lbl">Producto</span><span class="val">${tx.nombreProducto}</span></div>
-            ${clienteNombre ? `<div class="row"><span class="lbl">Titular</span><span class="val">${clienteNombre}</span></div>` : ''}
             <div class="row"><span class="lbl">Cuenta origen</span><span class="val">${tx.numCuenta}</span></div>
             <div class="row"><span class="lbl">Referencia</span><span class="val">${tx.telefonoReferencia}</span></div>
             <div class="row"><span class="lbl">Folio</span><span class="val">${folio}</span></div>
             <div class="row"><span class="lbl">Autorización</span><span class="val">${tx.autorizacionProveedor || 'N/A'}</span></div>
             ${isRejected && tx.codigoProveedor ? `<div class="row"><span class="lbl">Código proveedor</span><span class="val">${tx.codigoProveedor}</span></div>` : ''}
-            ${isRejected && tx.mensajeProveedor ? `<div style="margin-top:8px;padding:8px;border-radius:8px;background:#fef2f2;color:#9f1239;font-size:11px;"><strong>Motivo:</strong> ${tx.mensajeProveedor}</div>` : ''}
+            ${isRejected ? `<div style="margin-top:8px;padding:8px;border-radius:8px;background:#fef2f2;color:#9f1239;font-size:11px;"><strong>Motivo:</strong> ${friendlyRejection}</div>` : ''}
             ${upc ? `<div class="row"><span class="lbl">UPC</span><span class="val">${upc}</span></div>` : ''}
             ${tx.pinDigital ? `<div class="row"><span class="lbl">PIN Digital</span><span class="val">${tx.pinDigital}</span></div>` : ''}
           </div>
@@ -283,6 +315,10 @@ export const DigitalReceiptModal: React.FC<Props> = ({
               </div>
             )}
             <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Fecha y hora</span>
+              <span className="truncate font-semibold text-slate-900">{formattedDate}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500">Servicio</span>
               <span className="truncate font-semibold text-slate-900">{tx.nombreServicio}</span>
             </div>
@@ -361,10 +397,29 @@ export const DigitalReceiptModal: React.FC<Props> = ({
                     </span>
                   )}
                 </div>
-                {tx.mensajeProveedor && (
-                  <p className="mt-1.5 break-words font-mono text-[11px] leading-snug text-rose-800">
-                    {tx.mensajeProveedor}
-                  </p>
+                <p className="mt-1.5 text-[11px] font-medium leading-snug text-rose-800">
+                  {friendlyRejection}
+                </p>
+                {hasExpandableDetail && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowTechDetail((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 underline-offset-2 hover:underline"
+                    >
+                      <span>{showTechDetail ? 'Ocultar detalle técnico' : 'Ver detalle técnico'}</span>
+                      {showTechDetail ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    {showTechDetail && (
+                      <div className="mt-1.5 max-h-28 overflow-y-auto rounded-lg border border-rose-200/80 bg-white/80 p-2 font-mono text-[10px] break-all leading-relaxed text-rose-900">
+                        {rawRejectionMsg}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}

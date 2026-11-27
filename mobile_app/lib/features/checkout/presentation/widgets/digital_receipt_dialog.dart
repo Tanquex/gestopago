@@ -37,6 +37,24 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
   bool _sendingEmail = false;
   bool? _emailOk;
   String? _emailMessage;
+  bool _showTechDetail = false;
+
+  String _friendlyRejectionSummary(String? raw) {
+    final clean = (raw ?? '').trim();
+    if (clean.isEmpty) {
+      return 'La operación fue rechazada por el proveedor.';
+    }
+    final lower = clean.toLowerCase();
+    if (lower.contains('validips') ||
+        lower.contains('isvalid=false') ||
+        lower.contains('validationcompleted=false')) {
+      return 'Rechazada por el proveedor: validación de origen / IP no autorizada.';
+    }
+    if (clean.startsWith('{') || clean.length > 90) {
+      return 'La operación fue rechazada por el proveedor (Autorización -1).';
+    }
+    return clean;
+  }
 
   String _formatUpcChunks(String upc) {
     if (upc.length >= 6) {
@@ -210,6 +228,8 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                       ),
                       child: Column(
                         children: [
+                          _ReceiptRow(label: 'Fecha y hora', value: fechaTxt),
+                          const SizedBox(height: 8),
                           _ReceiptRow(label: 'Servicio', value: tx.nombreServicio),
                           const SizedBox(height: 8),
                           _ReceiptRow(label: 'Producto', value: tx.nombreProducto),
@@ -287,53 +307,116 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                           ],
                           if (isRejected) ...[
                             const SizedBox(height: 10),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(11),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFEF2F2),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFFECACA)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Builder(
+                              builder: (context) {
+                                final rawMsg = (tx.mensajeProveedor ?? '').trim();
+                                final friendlyMsg = _friendlyRejectionSummary(rawMsg);
+                                final hasExtraDetail = rawMsg.isNotEmpty && rawMsg != friendlyMsg;
+                                return Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(11),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF2F2),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: const Color(0xFFFECACA)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      const Text(
-                                        'No se descontó saldo de tu cuenta',
-                                        style: TextStyle(
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          const Flexible(
+                                            child: Text(
+                                              'No se descontó saldo de tu cuenta',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF991B1B),
+                                              ),
+                                            ),
+                                          ),
+                                          if (tx.codigoProveedor != null && tx.codigoProveedor!.isNotEmpty)
+                                            Text(
+                                              'Cód. ${tx.codigoProveedor}',
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFFB91C1C),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        friendlyMsg,
+                                        style: const TextStyle(
                                           fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
+                                          fontWeight: FontWeight.w500,
                                           color: Color(0xFF991B1B),
                                         ),
                                       ),
-                                      if (tx.codigoProveedor != null && tx.codigoProveedor!.isNotEmpty)
-                                        Text(
-                                          'Cód. ${tx.codigoProveedor}',
-                                          style: const TextStyle(
-                                            fontFamily: 'monospace',
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFFB91C1C),
+                                      if (hasExtraDetail) ...[
+                                        const SizedBox(height: 4),
+                                        InkWell(
+                                          onTap: () => setState(() => _showTechDetail = !_showTechDetail),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(vertical: 2),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  _showTechDetail
+                                                      ? 'Ocultar detalle técnico'
+                                                      : 'Ver detalle técnico',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Color(0xFFB91C1C),
+                                                    decoration: TextDecoration.underline,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 2),
+                                                Icon(
+                                                  _showTechDetail
+                                                      ? Icons.expand_less_rounded
+                                                      : Icons.expand_more_rounded,
+                                                  size: 16,
+                                                  color: const Color(0xFFB91C1C),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
+                                        if (_showTechDetail) ...[
+                                          const SizedBox(height: 4),
+                                          Container(
+                                            width: double.infinity,
+                                            constraints: const BoxConstraints(maxHeight: 110),
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white.withValues(alpha: 0.85),
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(color: const Color(0xFFFECACA)),
+                                            ),
+                                            child: SingleChildScrollView(
+                                              child: SelectableText(
+                                                rawMsg,
+                                                style: const TextStyle(
+                                                  fontFamily: 'monospace',
+                                                  fontSize: 10,
+                                                  color: Color(0xFF7F1D1D),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ],
                                   ),
-                                  if (tx.mensajeProveedor != null && tx.mensajeProveedor!.isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      tx.mensajeProveedor!,
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 11,
-                                        color: Color(0xFF991B1B),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
+                                );
+                              },
                             ),
                           ],
                           if (showRemainingBalance) ...[

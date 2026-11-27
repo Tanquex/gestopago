@@ -1,10 +1,12 @@
 package com.proyecto.servicios.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.proyecto.servicios.model.cliente.PagoServicioResponseDto;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -12,8 +14,17 @@ import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.text.NumberFormat;
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -23,8 +34,12 @@ import java.util.Properties;
 public class TicketEmailService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static final String BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+    private static final String RESEND_API_URL = "https://api.resend.com/emails";
 
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
 
     @Value("${spring.mail.username:}")
     private String mailUsername;
@@ -38,14 +53,42 @@ public class TicketEmailService {
     @Value("${gestopago.mail.from:}")
     private String mailFrom;
 
-    public TicketEmailService(ObjectProvider<JavaMailSender> mailSenderProvider) {
+    @Value("${gestopago.mail.brevo-api-key:}")
+    private String brevoApiKey;
+
+    @Value("${gestopago.mail.resend-api-key:}")
+    private String resendApiKey;
+
+    @Autowired
+    public TicketEmailService(ObjectProvider<JavaMailSender> mailSenderProvider, ObjectMapper objectMapper) {
         this.mailSenderProvider = mailSenderProvider;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    public TicketEmailService(ObjectProvider<JavaMailSender> mailSenderProvider) {
+        this(mailSenderProvider, new ObjectMapper());
+    }
+
+    private boolean hasBrevoKey() {
+        return brevoApiKey != null && !brevoApiKey.isBlank();
+    }
+
+    private boolean hasResendKey() {
+        return resendApiKey != null && !resendApiKey.isBlank();
+    }
+
+    private boolean hasSmtpConfig() {
+        return mailSenderProvider != null
+                && mailSenderProvider.getIfAvailable() != null
+                && mailUsername != null && !mailUsername.isBlank()
+                && mailPassword != null && !mailPassword.isBlank();
     }
 
     public boolean estaConfigurado() {
-        return mailSenderProvider.getIfAvailable() != null
-                && mailUsername != null && !mailUsername.isBlank()
-                && mailPassword != null && !mailPassword.isBlank();
+        return hasBrevoKey() || hasResendKey() || hasSmtpConfig();
     }
 
     public void enviarTicketAsync(String correoDestino, String nombreTitular, PagoServicioResponseDto ticket) {
@@ -53,7 +96,7 @@ public class TicketEmailService {
             return;
         }
         if (!estaConfigurado()) {
-            log.debug("Envío automático de ticket omitido: MAIL_USERNAME / MAIL_PASSWORD no configurados.");
+            log.debug("Envío automático de ticket omitido: no hay proveedor de correo configurado.");
             return;
         }
         Thread thread = new Thread(() -> {
@@ -83,7 +126,7 @@ public class TicketEmailService {
             return Map.of(
                     "enviado", false,
                     "correo", correoDestino,
-                    "mensaje", "El servidor SMTP aún no tiene MAIL_USERNAME / MAIL_PASSWORD configurados en Render."
+                    "mensaje", "Configura BREVO_API_KEY (HTTPS 443) o MAIL_PORT=2525 con MAIL_USERNAME/MAIL_PASSWORD en Render."
             );
         }
         try {
@@ -93,20 +136,63 @@ public class TicketEmailService {
                     "correo", correoDestino.trim(),
                     "mensaje", "Comprobante enviado correctamente a " + correoDestino.trim()
             );
-        } catch (MailException | MessagingException e) {
-            log.warn("Error SMTP enviando ticket {} a {}: {}",
+        } catch (MailException | MessagingException | IOException e) {
+            log.warn("Error enviando ticket {} a {}: {}",
                     ticket != null ? ticket.getIdTransaccion() : null, correoDestino, e.getMessage());
+            if (esTimeoutSmtpBloqueado(e)) {
+                return Map.of(
+                        "enviado", false,
+                        "correo", correoDestino.trim(),
+                        "mensaje", "Render Free bloquea puertos SMTP salientes (" + mailPort + "). Agrega BREVO_API_KEY (HTTPS 443) o usa MAIL_PORT=2525 en Render -> Environment."
+                );
+            }
             return Map.of(
                     "enviado", false,
                     "correo", correoDestino.trim(),
-                    "mensaje", "No se pudo enviar el correo vía SMTP (puerto " + mailPort + "): " + e.getMessage()
+                    "mensaje", "No se pudo enviar el correo: " + e.getMessage()
+            );
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Map.of(
+                    "enviado", false,
+                    "correo", correoDestino.trim(),
+                    "mensaje", "Envío interrumpido al contactar al servicio de correo."
             );
         }
     }
 
+    private boolean esTimeoutSmtpBloqueado(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof SocketTimeoutException) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null && (msg.contains("Connect timed out") || msg.contains("Couldn't connect to host"))) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
     private void enviarCorreoHtml(String correoDestino, String nombreTitular, PagoServicioResponseDto ticket)
-            throws MessagingException {
-        JavaMailSender sender = mailSenderProvider.getIfAvailable();
+            throws MessagingException, IOException, InterruptedException {
+        String subject = "Comprobante Digital GestoPago (" + safeText(ticket.getEstatus()) + ") - "
+                + safeText(ticket.getNombreProducto());
+        String html = construirHtmlTicket(nombreTitular, ticket);
+        String remite = resolverRemitente();
+
+        if (hasBrevoKey()) {
+            enviarViaBrevoApi(remite, correoDestino, nombreTitular, subject, html);
+            return;
+        }
+        if (hasResendKey()) {
+            enviarViaResendApi(remite, correoDestino, subject, html);
+            return;
+        }
+
+        JavaMailSender sender = mailSenderProvider != null ? mailSenderProvider.getIfAvailable() : null;
         if (sender == null) {
             throw new IllegalStateException("JavaMailSender no disponible.");
         }
@@ -114,13 +200,77 @@ public class TicketEmailService {
 
         MimeMessage message = sender.createMimeMessage();
         MimeMessageHelper helper = new MimeMessageHelper(message, "UTF-8");
-        String remite = (mailFrom != null && !mailFrom.isBlank()) ? mailFrom.trim() : mailUsername.trim();
         helper.setFrom(remite);
         helper.setTo(correoDestino);
-        helper.setSubject("Comprobante Digital GestoPago (" + safeText(ticket.getEstatus()) + ") - "
-                + safeText(ticket.getNombreProducto()));
-        helper.setText(construirHtmlTicket(nombreTitular, ticket), true);
+        helper.setSubject(subject);
+        helper.setText(html, true);
         sender.send(message);
+    }
+
+    private String resolverRemitente() {
+        if (mailFrom != null && !mailFrom.isBlank()) {
+            return mailFrom.trim();
+        }
+        if (mailUsername != null && !mailUsername.isBlank()) {
+            return mailUsername.trim();
+        }
+        return "onboarding@resend.dev";
+    }
+
+    private void enviarViaBrevoApi(String remite,
+                                   String correoDestino,
+                                   String nombreTitular,
+                                   String subject,
+                                   String html) throws IOException, InterruptedException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("sender", Map.of("name", "GestoPago", "email", remite));
+        Map<String, Object> recipient = new LinkedHashMap<>();
+        recipient.put("email", correoDestino);
+        if (nombreTitular != null && !nombreTitular.isBlank()) {
+            recipient.put("name", nombreTitular.trim());
+        }
+        body.put("to", List.of(recipient));
+        body.put("subject", subject);
+        body.put("htmlContent", html);
+
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(BREVO_API_URL))
+                .timeout(Duration.ofSeconds(12))
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .header("api-key", brevoApiKey.trim())
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                .build();
+
+        HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() < 200 || res.statusCode() >= 300) {
+            throw new IOException("Brevo API HTTP " + res.statusCode() + ": " + res.body());
+        }
+    }
+
+    private void enviarViaResendApi(String remite,
+                                    String correoDestino,
+                                    String subject,
+                                    String html) throws IOException, InterruptedException {
+        String fromHeader = remite.contains("<") ? remite : "GestoPago <" + remite + ">";
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("from", fromHeader);
+        body.put("to", List.of(correoDestino));
+        body.put("subject", subject);
+        body.put("html", html);
+
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(RESEND_API_URL))
+                .timeout(Duration.ofSeconds(12))
+                .header("content-type", "application/json")
+                .header("Authorization", "Bearer " + resendApiKey.trim())
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                .build();
+
+        HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() < 200 || res.statusCode() >= 300) {
+            throw new IOException("Resend API HTTP " + res.statusCode() + ": " + res.body());
+        }
     }
 
     private void sincronizarPropiedadesPuerto(JavaMailSender sender) {
@@ -139,7 +289,7 @@ public class TicketEmailService {
         }
     }
 
-    private String construirHtmlTicket(String nombreTitular, PagoServicioResponseDto tx) {
+    String construirHtmlTicket(String nombreTitular, PagoServicioResponseDto tx) {
         NumberFormat mxn = NumberFormat.getCurrencyInstance(new Locale("es", "MX"));
         String monto = tx.getPrecio() != null ? mxn.format(tx.getPrecio()) : "$0.00";
         String fecha = tx.getFechaTransaccion() != null ? DATE_FMT.format(tx.getFechaTransaccion()) : "N/A";
@@ -160,11 +310,13 @@ public class TicketEmailService {
         String titularRow = (nombreTitular != null && !nombreTitular.isBlank())
                 ? filaHtml("Titular", escapeHtml(nombreTitular))
                 : "";
+        String fechaRow = filaHtml("Fecha y hora", escapeHtml(fecha));
         String codigoRow = rechazada
                 ? filaHtml("Código proveedor", escapeHtml(safeText(tx.getCodigoProveedor())))
                 : "";
-        String motivoRow = rechazada && tx.getMensajeProveedor() != null && !tx.getMensajeProveedor().isBlank()
-                ? filaHtml("Motivo del proveedor", escapeHtml(tx.getMensajeProveedor().trim()))
+        String motivoResumen = resumirMotivoRechazo(tx.getMensajeProveedor());
+        String motivoRow = rechazada && !motivoResumen.isBlank()
+                ? filaHtml("Motivo del proveedor", escapeHtml(motivoResumen))
                 : "";
 
         return """
@@ -191,6 +343,7 @@ public class TicketEmailService {
                         %s
                         %s
                         %s
+                        %s
                       </table>
                     </div>
                   </div>
@@ -202,6 +355,7 @@ public class TicketEmailService {
                 escapeHtml(statusLabel),
                 escapeHtml(fecha),
                 titularRow,
+                fechaRow,
                 filaHtml("Servicio", escapeHtml(safeText(tx.getNombreServicio()))),
                 filaHtml("Producto", escapeHtml(safeText(tx.getNombreProducto()))),
                 filaHtml("Cuenta origen", escapeHtml(safeText(tx.getNumCuenta()))),
@@ -213,6 +367,17 @@ public class TicketEmailService {
                 upcRow,
                 pinRow
         );
+    }
+
+    private String resumirMotivoRechazo(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "Operación rechazada por el proveedor.";
+        }
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.contains("validips") || lower.contains("isvalid=false") || lower.contains("validationcompleted=false")) {
+            return "Validación de origen / IP no autorizada en GestoPago.";
+        }
+        return raw.trim();
     }
 
     private String filaHtml(String label, String value) {
