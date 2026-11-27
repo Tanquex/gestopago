@@ -101,6 +101,7 @@ class _RecoverAccessPageState extends State<RecoverAccessPage> {
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _correoCtrl,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
                     keyboardType: TextInputType.emailAddress,
                     decoration: const InputDecoration(labelText: 'Correo electrónico', border: OutlineInputBorder()),
                     validator: (v) => (v == null || !v.contains('@')) ? 'Correo inválido' : null,
@@ -108,6 +109,7 @@ class _RecoverAccessPageState extends State<RecoverAccessPage> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _curpCtrl,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
                     maxLength: 18,
                     decoration: const InputDecoration(labelText: 'CURP', border: OutlineInputBorder()),
                     validator: (v) => (v == null || v.trim().length != 18) ? 'CURP de 18 caracteres' : null,
@@ -115,6 +117,7 @@ class _RecoverAccessPageState extends State<RecoverAccessPage> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _rfcCtrl,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
                     maxLength: 13,
                     decoration: const InputDecoration(labelText: 'RFC', border: OutlineInputBorder()),
                     validator: (v) => (v == null || v.trim().length < 12) ? 'RFC inválido' : null,
@@ -122,6 +125,7 @@ class _RecoverAccessPageState extends State<RecoverAccessPage> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _passCtrl,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
                     obscureText: true,
                     decoration: const InputDecoration(labelText: 'Nueva contraseña (Min 8, Aa1@)', border: OutlineInputBorder()),
                     validator: (v) => (v == null || v.length < 8) ? 'Mínimo 8 caracteres' : null,

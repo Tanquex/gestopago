@@ -30,13 +30,12 @@ class CheckoutSheet extends StatefulWidget {
 class _CheckoutSheetState extends State<CheckoutSheet> {
   final _refCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
-  final _pinCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
   final _currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
-  bool _obscurePin = true;
   bool _refTouched = false;
   bool _canUseBiometric = false;
   bool _useBiometricMode = false;
-  String? _pinError;
+  String? _otpError;
   String? _amountError;
   String? _inlineError;
 
@@ -54,9 +53,6 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
     if (!_isService) {
       if (!RegExp(r'^\d{10}$').hasMatch(clean)) {
         return 'Debe tener exactamente 10 dígitos (${clean.length}/10).';
-      }
-      if (RegExp(r'^(\d)\1{9}$').hasMatch(clean)) {
-        return 'Ingresa un número telefónico real (no todos los dígitos iguales).';
       }
       return null;
     }
@@ -91,14 +87,14 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   void dispose() {
     _refCtrl.dispose();
     _amountCtrl.dispose();
-    _pinCtrl.dispose();
+    _otpCtrl.dispose();
     super.dispose();
   }
 
   void _confirmPurchase({String? faceIdProof}) {
     setState(() {
       _refTouched = true;
-      _pinError = null;
+      _otpError = null;
       _amountError = null;
       _inlineError = null;
     });
@@ -120,10 +116,11 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
       });
       return;
     }
-    if (faceIdProof == null && _pinCtrl.text.trim().isEmpty) {
+    final cleanOtp = _otpCtrl.text.trim();
+    if (faceIdProof == null && !RegExp(r'^\d{6}$').hasMatch(cleanOtp)) {
       setState(() {
-        _pinError = 'Ingresa tu contraseña de autorización para confirmar el pago.';
-        _inlineError = _pinError;
+        _otpError = 'Ingresa el código 2FA de 6 dígitos (Google Authenticator) para confirmar el pago.';
+        _inlineError = _otpError;
       });
       return;
     }
@@ -136,7 +133,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           precio: parsedAmount,
           telefonoReferencia: _refCtrl.text.trim(),
           bandera: bandera,
-          pin: faceIdProof == null ? _pinCtrl.text.trim() : null,
+          codigoOtp: faceIdProof == null ? cleanOtp : null,
           faceIdProof: faceIdProof,
         );
   }
@@ -421,8 +418,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                           segments: const [
                             ButtonSegment<bool>(
                               value: false,
-                              icon: Icon(Icons.lock_outline_rounded, size: 16),
-                              label: Text('Contraseña'),
+                              icon: Icon(Icons.key_rounded, size: 16),
+                              label: Text('Código 2FA'),
                             ),
                             ButtonSegment<bool>(
                               value: true,
@@ -434,7 +431,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                           onSelectionChanged: (sel) {
                             setState(() {
                               _useBiometricMode = sel.first;
-                              _pinError = null;
+                              _otpError = null;
                               _inlineError = null;
                             });
                           },
@@ -443,24 +440,27 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                       ],
                       if (!_useBiometricMode) ...[
                         TextField(
-                          controller: _pinCtrl,
+                          controller: _otpCtrl,
                           enabled: !isProcessing,
-                          obscureText: _obscurePin,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          textAlign: TextAlign.center,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          style: const TextStyle(fontSize: 20, letterSpacing: 6, fontWeight: FontWeight.w800),
                           onChanged: (_) {
-                            if (_pinError != null || _inlineError != null) {
+                            if (_otpError != null || _inlineError != null) {
                               setState(() {
-                                _pinError = null;
+                                _otpError = null;
                                 _inlineError = null;
                               });
                             }
                           },
                           decoration: InputDecoration(
-                            labelText: 'Contraseña de autorización',
-                            errorText: _pinError,
-                            suffixIcon: IconButton(
-                              icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                              onPressed: () => setState(() => _obscurePin = !_obscurePin),
-                            ),
+                            labelText: 'Código 2FA (Google Authenticator)',
+                            hintText: '000000',
+                            counterText: '',
+                            prefixIcon: const Icon(Icons.phonelink_lock_rounded, size: 20),
+                            errorText: _otpError,
                           ),
                         ),
                         const SizedBox(height: 16),

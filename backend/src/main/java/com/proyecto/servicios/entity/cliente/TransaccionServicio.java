@@ -38,7 +38,7 @@ public class TransaccionServicio {
     @Column(name = "random_string", nullable = false, unique = true, length = 64)
     private String randomString;
 
-    @Column(name = "upc", length = 10)
+    @Column(name = "upc", length = 64)
     private String upc;
 
     @Column(name = "id_servicio", nullable = false)

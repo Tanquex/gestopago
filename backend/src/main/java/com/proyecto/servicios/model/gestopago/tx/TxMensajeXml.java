@@ -36,4 +36,7 @@ public class TxMensajeXml {
 
     @XmlElement(name = "UPC")
     private String upc;
+
+    @XmlElement(name = "AUTORIZACION")
+    private String autorizacion;
 }

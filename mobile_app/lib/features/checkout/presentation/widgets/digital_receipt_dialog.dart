@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/payment_result.dart';
+import '../cubit/checkout_cubit.dart';
 
-class DigitalReceiptDialog extends StatelessWidget {
+class DigitalReceiptDialog extends StatefulWidget {
   final PaymentResult tx;
   final bool showRemainingBalance;
 
@@ -27,18 +29,55 @@ class DigitalReceiptDialog extends StatelessWidget {
     );
   }
 
-  String _resolveUpc10() {
-    final raw = (tx.upc ?? '').replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
-    if (RegExp(r'^[A-Z0-9]{10}$').hasMatch(raw)) return raw;
-    final deterministic = (tx.idTransaccion.abs() * 7919) % 1000000;
-    return 'GP${deterministic.toString().padLeft(6, '0')}TX';
+  @override
+  State<DigitalReceiptDialog> createState() => _DigitalReceiptDialogState();
+}
+
+class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
+  bool _sendingEmail = false;
+  bool? _emailOk;
+  String? _emailMessage;
+
+  String _formatUpcChunks(String upc) {
+    if (upc.length >= 6) {
+      final mid = (upc.length / 2).ceil();
+      return '${upc.substring(0, mid)}  ${upc.substring(mid)}';
+    }
+    return upc;
+  }
+
+  Future<void> _sendEmail() async {
+    setState(() {
+      _sendingEmail = true;
+      _emailMessage = null;
+    });
+    try {
+      final res = await context.read<CheckoutCubit>().sendReceiptEmail(widget.tx.idTransaccion);
+      if (!mounted) return;
+      setState(() {
+        _emailOk = res['enviado'] == true;
+        _emailMessage = res['mensaje']?.toString() ?? 'Respuesta recibida del servidor.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _emailOk = false;
+        _emailMessage = 'No se pudo enviar el correo en este momento.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _sendingEmail = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final tx = widget.tx;
+    final showRemainingBalance = widget.showRemainingBalance;
     final currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
     final dateFmt = DateFormat('dd/MM/yyyy HH:mm');
-    final upc = _resolveUpc10();
+    final upc = (tx.upc ?? '').trim();
     final folio = tx.folioProveedor ?? tx.randomString;
     final fechaTxt = dateFmt.format(tx.fechaTransaccion ?? DateTime.now());
 
@@ -173,25 +212,27 @@ class DigitalReceiptDialog extends StatelessWidget {
                             value: tx.autorizacionProveedor ?? 'N/A',
                             mono: true,
                           ),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(12),
+                          if (upc.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: _CopyableReceiptRow(
+                                label: 'UPC',
+                                value: upc,
+                                highlight: true,
+                                onCopy: () {
+                                  Clipboard.setData(ClipboardData(text: upc));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('UPC copiado')),
+                                  );
+                                },
+                              ),
                             ),
-                            child: _CopyableReceiptRow(
-                              label: 'UPC (10 caracteres)',
-                              value: upc,
-                              highlight: true,
-                              onCopy: () {
-                                Clipboard.setData(ClipboardData(text: upc));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('UPC de 10 caracteres copiado')),
-                                );
-                              },
-                            ),
-                          ),
+                          ],
                           if (tx.pinDigital != null && tx.pinDigital!.isNotEmpty) ...[
                             const SizedBox(height: 10),
                             Container(
@@ -233,53 +274,89 @@ class DigitalReceiptDialog extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-
-                    // Código de barras UPC-10
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                    if (upc.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      // Código de barras UPC (solo si GestoPago devolvió UPC real)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'CÓDIGO UNIVERSAL DE PRODUCTO • UPC',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.1,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              height: 44,
+                              width: 220,
+                              child: CustomPaint(
+                                painter: _UpcBarcodePainter(upc),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _formatUpcChunks(upc),
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 2.5,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: Column(
-                        children: [
-                          const Text(
-                            'CÓDIGO UNIVERSAL DE PRODUCTO • UPC-10',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.1,
-                              color: Color(0xFF94A3B8),
-                            ),
+                    ],
+                    if (_emailMessage != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: _emailOk == true ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: _emailOk == true ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
                           ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            height: 44,
-                            width: 220,
-                            child: CustomPaint(
-                              painter: _UpcBarcodePainter(upc),
-                            ),
+                        ),
+                        child: Text(
+                          _emailMessage!,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: _emailOk == true ? const Color(0xFF065F46) : const Color(0xFF92400E),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${upc.substring(0, 5)}  ${upc.substring(5)}',
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 2.5,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 14),
 
                     Row(
                       children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _sendingEmail ? null : _sendEmail,
+                            icon: _sendingEmail
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.mail_outline_rounded, size: 16),
+                            label: Text(_sendingEmail ? '...' : 'Correo'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: () {
@@ -291,7 +368,7 @@ class DigitalReceiptDialog extends StatelessWidget {
                                 'Referencia: ${tx.telefonoReferencia}',
                                 'Folio: $folio',
                                 'Autorización: ${tx.autorizacionProveedor ?? "N/A"}',
-                                'UPC (10 caracteres): $upc',
+                                if (upc.isNotEmpty) 'UPC: $upc',
                                 if (tx.pinDigital != null) 'PIN Digital: ${tx.pinDigital}',
                               ].join('\n');
                               Clipboard.setData(ClipboardData(text: resumen));
@@ -303,14 +380,12 @@ class DigitalReceiptDialog extends StatelessWidget {
                             label: const Text('Copiar'),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Listo'),
-                          ),
-                        ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Listo'),
                     ),
                   ],
                 ),

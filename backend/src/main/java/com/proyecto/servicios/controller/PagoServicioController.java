@@ -79,4 +79,12 @@ public class PagoServicioController {
         Page<PagoServicioResponseDto> response = pagoServicioService.consultarTransacciones(request, correo);
         return ResponseEntity.ok(response);
     }
+
+    @PostMapping(value = "/enviar-ticket", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Envía el comprobante digital de una operación exitosa al correo del usuario")
+    public ResponseEntity<Map<String, Object>> enviarTicket(@Valid @RequestBody ConfirmTxRequest request,
+                                                            Authentication authentication) {
+        String correo = authentication != null ? authentication.getName() : null;
+        return ResponseEntity.ok(pagoServicioService.enviarTicketPorCorreo(request.getIdTransaccion(), correo));
+    }
 }

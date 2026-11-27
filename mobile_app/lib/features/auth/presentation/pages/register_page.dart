@@ -709,13 +709,14 @@ class _RegisterPageState extends State<RegisterPage> {
                         padding: const EdgeInsets.all(20),
                         child: Form(
                           key: _formKey,
-                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          autovalidateMode: AutovalidateMode.disabled,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (_step == 0) ...[
                                 TextFormField(
                                   controller: _nombreCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 52,
                                   textCapitalization: TextCapitalization.words,
                                   inputFormatters: [
@@ -727,6 +728,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _segundoNombreCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 52,
                                   textCapitalization: TextCapitalization.words,
                                   inputFormatters: [
@@ -738,6 +740,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _paternoCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 52,
                                   textCapitalization: TextCapitalization.words,
                                   inputFormatters: [
@@ -749,6 +752,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _maternoCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 52,
                                   textCapitalization: TextCapitalization.words,
                                   inputFormatters: [
@@ -760,6 +764,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _correoCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   keyboardType: TextInputType.emailAddress,
                                   decoration: _availabilityDecoration(
                                     'Correo electrónico *',
@@ -779,10 +784,16 @@ class _RegisterPageState extends State<RegisterPage> {
                                   },
                                 ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _fechaNacCtrl, decoration: const InputDecoration(labelText: 'Fecha nacimiento (AAAA-MM-DD) *'), validator: _validateBirthDate),
+                                TextFormField(
+                                  controller: _fechaNacCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                                  decoration: const InputDecoration(labelText: 'Fecha nacimiento (AAAA-MM-DD) *'),
+                                  validator: _validateBirthDate,
+                                ),
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _curpCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 18,
                                   textCapitalization: TextCapitalization.characters,
                                   decoration: _availabilityDecoration(
@@ -804,6 +815,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _rfcCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 13,
                                   textCapitalization: TextCapitalization.characters,
                                   decoration: _availabilityDecoration(
@@ -839,6 +851,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _telCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 10,
                                   keyboardType: TextInputType.number,
                                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -850,8 +863,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                   ),
                                   onChanged: (v) {
                                     final clean = v.trim();
-                                    final valid = RegExp(r'^\d{10}$').hasMatch(clean) &&
-                                        !RegExp(r'^(\d)\1{9}$').hasMatch(clean);
+                                    final valid = RegExp(r'^\d{10}$').hasMatch(clean);
                                     _scheduleAvailabilityCheck(
                                       field: 'telefonoMovil',
                                       value: clean,
@@ -861,7 +873,6 @@ class _RegisterPageState extends State<RegisterPage> {
                                   validator: (v) {
                                     final clean = (v ?? '').trim();
                                     if (!RegExp(r'^\d{10}$').hasMatch(clean)) return '10 dígitos exactos';
-                                    if (RegExp(r'^(\d)\1{9}$').hasMatch(clean)) return 'Ingresa un número real';
                                     return null;
                                   },
                                 ),
@@ -869,6 +880,7 @@ class _RegisterPageState extends State<RegisterPage> {
                               if (_step == 1) ...[
                                 TextFormField(
                                   controller: _cpCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   maxLength: 5,
                                   keyboardType: TextInputType.number,
                                   onChanged: _onCpChanged,
@@ -931,17 +943,31 @@ class _RegisterPageState extends State<RegisterPage> {
                                 else
                                   TextFormField(
                                     controller: _coloniaCustomCtrl,
+                                    autovalidateMode: AutovalidateMode.onUserInteraction,
                                     maxLength: 100,
                                     decoration: const InputDecoration(labelText: 'Colonia *', counterText: ''),
                                     validator: (v) => _validateText(v, 'Colonia', 2, 100),
                                   ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _calleCtrl, maxLength: 150, decoration: const InputDecoration(labelText: 'Calle *', counterText: ''), validator: (v) => _validateText(v, 'Calle', 2, 150)),
+                                TextFormField(
+                                  controller: _calleCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                                  maxLength: 150,
+                                  decoration: const InputDecoration(labelText: 'Calle *', counterText: ''),
+                                  validator: (v) => _validateText(v, 'Calle', 2, 150),
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _numExtCtrl, maxLength: 20, decoration: const InputDecoration(labelText: 'Número exterior *', counterText: ''), validator: (v) => _validateText(v, 'Número exterior', 1, 20)),
+                                TextFormField(
+                                  controller: _numExtCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                                  maxLength: 20,
+                                  decoration: const InputDecoration(labelText: 'Número exterior *', counterText: ''),
+                                  validator: (v) => _validateText(v, 'Número exterior', 1, 20),
+                                ),
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _ocupacionCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   readOnly: true,
                                   decoration: const InputDecoration(
                                     labelText: 'Ocupación (API ESCO) *',
@@ -957,6 +983,7 @@ class _RegisterPageState extends State<RegisterPage> {
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _empresaCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   readOnly: true,
                                   decoration: const InputDecoration(
                                     labelText: 'Empresa (API + Lista comunitaria) *',
@@ -974,13 +1001,24 @@ class _RegisterPageState extends State<RegisterPage> {
                                   ),
                                 ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _ingresoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *')),
+                                TextFormField(
+                                  controller: _ingresoCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(labelText: 'Ingreso mensual (MXN) *'),
+                                ),
                                 const SizedBox(height: 12),
-                                TextFormField(controller: _saldoCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Saldo apertura cuenta (MXN)')),
+                                TextFormField(
+                                  controller: _saldoCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(labelText: 'Saldo apertura cuenta (MXN)'),
+                                ),
                               ],
                               if (_step == 2) ...[
                                 TextFormField(
                                   controller: _passCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   obscureText: _obscure,
                                   decoration: InputDecoration(
                                     labelText: 'Contraseña (Min 8 chars, Aa1@) *',

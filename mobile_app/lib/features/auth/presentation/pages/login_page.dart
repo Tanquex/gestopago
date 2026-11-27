@@ -219,6 +219,7 @@ class _LoginPageState extends State<LoginPage> {
                               const SizedBox(height: 22),
                               TextFormField(
                                 controller: _emailCtrl,
+                                autovalidateMode: AutovalidateMode.onUserInteraction,
                                 keyboardType: TextInputType.emailAddress,
                                 onChanged: _onEmailChanged,
                                 decoration: const InputDecoration(
@@ -253,6 +254,7 @@ class _LoginPageState extends State<LoginPage> {
                                 const SizedBox(height: 14),
                                 TextFormField(
                                   controller: _passCtrl,
+                                  autovalidateMode: AutovalidateMode.onUserInteraction,
                                   obscureText: _obscure,
                                   decoration: InputDecoration(
                                     labelText: 'Contraseña',

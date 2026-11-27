@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Copy, Printer, ShieldCheck, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Mail, Printer, ShieldCheck, X } from 'lucide-react';
+import { apiClient } from '../core/api/apiClient';
 import { PaymentResult } from '../core/types';
 
 interface Props {
@@ -23,11 +24,12 @@ const DIGIT_PATTERNS = [
   [3, 1, 1, 2],
 ];
 
-function resolveUpc10(tx: PaymentResult): string {
-  const raw = (tx.upc || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (/^[A-Z0-9]{10}$/.test(raw)) return raw;
-  const base = Math.abs(Number(tx.idTransaccion || 1) * 7919) % 1000000;
-  return `GP${String(base).padStart(6, '0')}TX`;
+function formatUpcChunks(upc: string): string {
+  if (upc.length >= 6) {
+    const mid = Math.ceil(upc.length / 2);
+    return `${upc.slice(0, mid)} ${upc.slice(mid)}`;
+  }
+  return upc;
 }
 
 function buildBarcodeBars(upc: string): Array<{ x: number; w: number }> {
@@ -74,8 +76,10 @@ export const DigitalReceiptModal: React.FC<Props> = ({
   onViewHistory,
 }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const upc = useMemo(() => resolveUpc10(tx), [tx]);
+  const upc = (tx.upc || '').trim();
   const folio = tx.folioProveedor || tx.randomString;
   const formattedAmount = new Intl.NumberFormat('es-MX', {
     style: 'currency',
@@ -92,7 +96,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
       })
     : new Date().toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
 
-  const bars = useMemo(() => buildBarcodeBars(upc), [upc]);
+  const bars = useMemo(() => (upc ? buildBarcodeBars(upc) : []), [upc]);
   const totalWidth = bars.length > 0 ? bars[bars.length - 1].x + 6 : 210;
 
   const copyValue = async (key: string, val: string) => {
@@ -101,10 +105,30 @@ export const DigitalReceiptModal: React.FC<Props> = ({
     setTimeout(() => setCopiedField(null), 1600);
   };
 
+  const handleSendEmail = async () => {
+    setEmailBusy(true);
+    setEmailStatus(null);
+    try {
+      const res = await apiClient.post('/pagos/enviar-ticket', { idTransaccion: tx.idTransaccion });
+      setEmailStatus({
+        ok: Boolean(res.data?.enviado),
+        msg: String(res.data?.mensaje || 'Respuesta recibida del servidor de correo.'),
+      });
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { mensaje?: string } } };
+      setEmailStatus({
+        ok: false,
+        msg: axiosErr?.response?.data?.mensaje || 'No se pudo enviar el ticket por correo.',
+      });
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
   const copySummary = async () => {
     const summary = [
       'COMPROBANTE DIGITAL GESTOPAGO',
-      `Estado: APROBADA (${tx.estatus})`,
+      `Estado: ${tx.estatus}`,
       `Fecha: ${formattedDate}`,
       clienteNombre ? `Titular: ${clienteNombre}` : null,
       `Servicio: ${tx.nombreServicio} - ${tx.nombreProducto}`,
@@ -112,7 +136,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
       `Referencia/Número: ${tx.telefonoReferencia}`,
       `Folio: ${folio}`,
       `Autorización: ${tx.autorizacionProveedor || 'N/A'}`,
-      `UPC (10 caracteres): ${upc}`,
+      upc ? `UPC: ${upc}` : null,
       tx.pinDigital ? `PIN Digital: ${tx.pinDigital}` : null,
       mode === 'success' ? `Saldo restante: ${formattedBalance}` : null,
     ]
@@ -161,13 +185,13 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             <div class="row"><span class="lbl">Referencia</span><span class="val">${tx.telefonoReferencia}</span></div>
             <div class="row"><span class="lbl">Folio</span><span class="val">${folio}</span></div>
             <div class="row"><span class="lbl">Autorización</span><span class="val">${tx.autorizacionProveedor || 'N/A'}</span></div>
-            <div class="row"><span class="lbl">UPC (10 caracteres)</span><span class="val">${upc}</span></div>
+            ${upc ? `<div class="row"><span class="lbl">UPC</span><span class="val">${upc}</span></div>` : ''}
             ${tx.pinDigital ? `<div class="row"><span class="lbl">PIN Digital</span><span class="val">${tx.pinDigital}</span></div>` : ''}
           </div>
-          <div class="upc">
+          ${upc ? `<div class="upc">
             <svg viewBox="0 0 ${totalWidth} 44" width="220" height="44">${svgRects}</svg>
-            <div style="font-family:monospace;font-size:13px;font-weight:800;letter-spacing:3px;margin-top:4px;">${upc.slice(0, 5)} ${upc.slice(5)}</div>
-          </div>
+            <div style="font-family:monospace;font-size:13px;font-weight:800;letter-spacing:3px;margin-top:4px;">${formatUpcChunks(upc)}</div>
+          </div>` : ''}
         </div>
         <script>window.onload = () => { window.print(); };</script>
       </body>
@@ -265,21 +289,23 @@ export const DigitalReceiptModal: React.FC<Props> = ({
                 {tx.autorizacionProveedor || 'N/A'}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-2">
-              <span className="font-semibold text-slate-700">UPC (10 caracteres)</span>
-              <button
-                type="button"
-                onClick={() => copyValue('upc', upc)}
-                className="inline-flex items-center gap-1.5 font-mono text-xs font-extrabold tracking-wider text-slate-900 hover:text-emerald-700"
-              >
-                <span>{upc}</span>
-                {copiedField === 'upc' ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-slate-400" />
-                )}
-              </button>
-            </div>
+            {upc && (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-2">
+                <span className="font-semibold text-slate-700">UPC</span>
+                <button
+                  type="button"
+                  onClick={() => copyValue('upc', upc)}
+                  className="inline-flex items-center gap-1.5 font-mono text-xs font-extrabold tracking-wider text-slate-900 hover:text-emerald-700"
+                >
+                  <span>{upc}</span>
+                  {copiedField === 'upc' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-slate-400" />
+                  )}
+                </button>
+              </div>
+            )}
 
             {tx.pinDigital && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
@@ -305,47 +331,70 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Bloque visual de código de barras UPC */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 text-center shadow-sm">
-            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-              Código Universal de Producto • UPC-10
-            </p>
-            <svg
-              viewBox={`0 0 ${totalWidth} 42`}
-              className="mx-auto h-11 w-full max-w-[230px]"
-              role="img"
-              aria-label={`Código de barras UPC ${upc}`}
+          {/* Bloque visual de código de barras UPC (solo si GestoPago devolvió UPC real) */}
+          {upc && (
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 text-center shadow-sm">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                Código Universal de Producto • UPC
+              </p>
+              <svg
+                viewBox={`0 0 ${totalWidth} 42`}
+                className="mx-auto h-11 w-full max-w-[230px]"
+                role="img"
+                aria-label={`Código de barras UPC ${upc}`}
+              >
+                {bars.map((b, idx) => (
+                  <rect key={idx} x={b.x} y={1} width={b.w} height={40} fill="#0f172a" rx={0.4} />
+                ))}
+              </svg>
+              <p className="mt-1 font-mono text-xs font-extrabold tracking-[0.28em] text-slate-800">
+                {formatUpcChunks(upc)}
+              </p>
+            </div>
+          )}
+
+          {emailStatus && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                emailStatus.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
             >
-              {bars.map((b, idx) => (
-                <rect key={idx} x={b.x} y={1} width={b.w} height={40} fill="#0f172a" rx={0.4} />
-              ))}
-            </svg>
-            <p className="mt-1 font-mono text-xs font-extrabold tracking-[0.28em] text-slate-800">
-              {upc.slice(0, 5)} {upc.slice(5)}
-            </p>
-          </div>
+              {emailStatus.msg}
+            </div>
+          )}
 
           {/* Botones de acción */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              disabled={emailBusy}
+              onClick={handleSendEmail}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              {emailBusy ? 'Enviando...' : 'Correo'}
+            </button>
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
             >
               <Printer className="h-3.5 w-3.5" />
-              Imprimir / PDF
+              PDF
             </button>
             <button
               type="button"
               onClick={copySummary}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
             >
               {copiedField === 'summary' ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copiedField === 'summary' ? 'Copiado' : 'Copiar resumen'}
+              {copiedField === 'summary' ? 'Copiado' : 'Copiar'}
             </button>
           </div>
 

@@ -64,6 +64,7 @@ void main() {
             bandera: any(named: 'bandera'),
             randomString: any(named: 'randomString'),
             pin: any(named: 'pin'),
+            codigoOtp: any(named: 'codigoOtp'),
             faceIdProof: any(named: 'faceIdProof'),
           )).thenAnswer((_) async {
         await Future.delayed(const Duration(milliseconds: 80));
@@ -91,7 +92,7 @@ void main() {
         precio: 100.0,
         telefonoReferencia: '5512345678',
         bandera: 'SIN_REFERENCIA',
-        pin: 'Password123*',
+        codigoOtp: '123456',
       );
       final f2 = cubit.executePurchase(
         numCuenta: '4152000011112222',
@@ -100,7 +101,7 @@ void main() {
         precio: 100.0,
         telefonoReferencia: '5512345678',
         bandera: 'SIN_REFERENCIA',
-        pin: 'Password123*',
+        codigoOtp: '123456',
       );
 
       await Future.wait([f1, f2]);
@@ -114,6 +115,7 @@ void main() {
             bandera: any(named: 'bandera'),
             randomString: any(named: 'randomString'),
             pin: any(named: 'pin'),
+            codigoOtp: any(named: 'codigoOtp'),
             faceIdProof: any(named: 'faceIdProof'),
           )).called(1);
       expect(cubit.state, isA<CheckoutSuccess>());
@@ -130,6 +132,7 @@ void main() {
             bandera: any(named: 'bandera'),
             randomString: any(named: 'randomString'),
             pin: any(named: 'pin'),
+            codigoOtp: any(named: 'codigoOtp'),
             faceIdProof: any(named: 'faceIdProof'),
           )).thenThrow(const UncertainTransactionException(message: 'Timeout 504'));
 
@@ -141,7 +144,7 @@ void main() {
         precio: 100.0,
         telefonoReferencia: '5512345678',
         bandera: 'SIN_REFERENCIA',
-        pin: 'Password123*',
+        codigoOtp: '123456',
       );
 
       expect(cubit.state, isA<CheckoutUncertain>());

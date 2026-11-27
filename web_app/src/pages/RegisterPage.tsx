@@ -267,13 +267,19 @@ export const RegisterPage: React.FC = () => {
           setMunicipiosList(data.municipios || []);
           setSelectedCveMunicipio(data.cveMunicipio || '');
           setCustomColoniaMode(false);
+          const firstCol = (data.colonias && data.colonias[0]) || '';
           setForm((prev) => ({
             ...prev,
             estado: data.estado || prev.estado,
             municipio: data.municipio || prev.municipio,
-            colonia: (data.colonias && data.colonias[0]) || prev.colonia,
+            colonia: firstCol || prev.colonia,
           }));
-          setTouched((prev) => ({ ...prev, estado: true, municipio: true, colonia: true }));
+          setTouched((prev) => ({
+            ...prev,
+            ...(data.estado ? { estado: true } : {}),
+            ...(data.municipio ? { municipio: true } : {}),
+            ...(firstCol ? { colonia: true } : {}),
+          }));
           if (data.cveEstado && data.cveMunicipio) {
             registroCatalogApi
               .fetchColonias(data.cveEstado, data.cveMunicipio)

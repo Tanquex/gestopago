@@ -32,9 +32,11 @@ import com.proyecto.servicios.specification.TransaccionServicioSpecification;
 import com.proyecto.servicios.util.AesEncryptionUtil;
 import com.proyecto.servicios.util.FaceBiometricMatcher;
 import com.proyecto.servicios.util.JaxbXmlParser;
+import com.proyecto.servicios.util.TotpUtil;
 import feign.FeignException;
 import feign.RetryableException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -48,7 +50,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -67,17 +68,13 @@ public class PagoServicioService {
     private static final String ESTATUS_RECHAZADA = "RECHAZADA";
     private static final String ESTATUS_EN_REVISION = "EN_REVISION";
     private static final String CODIGO_EXITO = "01";
-    private static final String CODIGO_SALDO_INSUFICIENTE = "02";
-    private static final String CODIGO_ORIGEN_VALIDO_GET = "05";
     private static final String CODIGO_DUPLICADO_CONFIRMTX = "06";
-    private static final String CODIGO_ORIGEN_VALIDO_TX = "55";
     private static final String CODIGO_NO_APLICADA = "70";
     private static final String CODIGO_TIMEOUT_GP = "82";
-    private static final String TELEFONO_TEST_TIMEOUT = "9999999991";
-    private static final String TELEFONO_TEST_SIN_SALDO = "6569153326";
+    private static final int MAX_2FA_INTENTOS = 5;
+    private static final int LOCKOUT_MINUTOS = 5;
     private static final int MAX_LONGITUD_MENSAJE = 250;
     private static final int MAX_LONGITUD_CODIGO = 20;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final CuentaRepository cuentaRepository;
     private final TransaccionServicioRepository transaccionRepository;
@@ -91,6 +88,7 @@ public class PagoServicioService {
     private final JaxbXmlParser jaxbXmlParser;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final TicketEmailService ticketEmailService;
 
     @Value("${gestopago.auth.id-distribuidor:83}")
     private Integer defaultDistribuidor;
@@ -110,6 +108,7 @@ public class PagoServicioService {
     @Value("${gestopago.auth.token:}")
     private String fallbackToken;
 
+    @Autowired
     public PagoServicioService(CuentaRepository cuentaRepository,
                                TransaccionServicioRepository transaccionRepository,
                                ProductoMongoRepository productoMongoRepository,
@@ -121,7 +120,8 @@ public class PagoServicioService {
                                PasswordEncoder passwordEncoder,
                                JaxbXmlParser jaxbXmlParser,
                                ObjectMapper objectMapper,
-                               PlatformTransactionManager transactionManager) {
+                               PlatformTransactionManager transactionManager,
+                               TicketEmailService ticketEmailService) {
         this.cuentaRepository = cuentaRepository;
         this.transaccionRepository = transaccionRepository;
         this.productoMongoRepository = productoMongoRepository;
@@ -134,6 +134,24 @@ public class PagoServicioService {
         this.jaxbXmlParser = jaxbXmlParser;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.ticketEmailService = ticketEmailService;
+    }
+
+    public PagoServicioService(CuentaRepository cuentaRepository,
+                               TransaccionServicioRepository transaccionRepository,
+                               ProductoMongoRepository productoMongoRepository,
+                               UsuarioRepository usuarioRepository,
+                               SecurityNonceRepository nonceRepository,
+                               GestoPagoTokenService tokenService,
+                               GestoPagoTxClient txClient,
+                               AesEncryptionUtil aesUtil,
+                               PasswordEncoder passwordEncoder,
+                               JaxbXmlParser jaxbXmlParser,
+                               ObjectMapper objectMapper,
+                               PlatformTransactionManager transactionManager) {
+        this(cuentaRepository, transaccionRepository, productoMongoRepository, usuarioRepository,
+                nonceRepository, tokenService, txClient, aesUtil, passwordEncoder, jaxbXmlParser,
+                objectMapper, transactionManager, null);
     }
 
     public PagoServicioResponseDto procesarPagoServicio(PagoServicioRequest request, String correoAutenticado) {
@@ -162,6 +180,9 @@ public class PagoServicioService {
         if (respuesta == null) {
             throw new IllegalStateException("Error al liquidar la transacción de pago");
         }
+        if (ESTATUS_EXITOSA.equals(respuesta.getEstatus())) {
+            enviarTicketSiDisponible(preparado.correoTitular(), preparado.nombreTitular(), respuesta);
+        }
         return respuesta;
     }
 
@@ -186,9 +207,10 @@ public class PagoServicioService {
 
         PagoServicioResponseDto respuesta = transactionTemplate.execute(status -> {
             TransaccionServicio actual = cargarTransaccion(tx.getId());
-            if (CODIGO_EXITO.equals(resultado.codigo())
+            if (!esAutorizacionRechazada(resultado)
+                    && (esCodigoExito(resultado.codigo())
                     || (CODIGO_DUPLICADO_CONFIRMTX.equals(resultado.codigo())
-                    && resultado.folio() != null && !"-1".equals(resultado.folio()))) {
+                    && resultado.folio() != null && !"-1".equals(resultado.folio().trim())))) {
                 int filas = cuentaRepository.descontarSaldoSiSuficiente(
                         actual.getCuenta().getNumeroCuenta(), actual.getPrecio());
                 actual = cargarTransaccion(tx.getId());
@@ -198,14 +220,37 @@ public class PagoServicioService {
                     aplicarResultado(actual, ESTATUS_EN_REVISION, resultado);
                     actual.setMensajeProveedor("Confirmada en GestoPago pero sin saldo suficiente para liquidar.");
                 }
-            } else if (CODIGO_NO_APLICADA.equals(resultado.codigo()) || "02".equals(resultado.codigo())) {
-                aplicarResultado(actual, ESTATUS_RECHAZADA, resultado);
             } else {
                 aplicarResultado(actual, ESTATUS_RECHAZADA, resultado);
             }
             return enriquecerRespuesta(transaccionRepository.save(actual));
         });
+        if (respuesta != null && ESTATUS_EXITOSA.equals(respuesta.getEstatus())) {
+            String dest = resolverCorreoTitular(tx.getCuenta(), correoAutenticado);
+            String nombre = resolverNombreTitular(tx.getCuenta());
+            enviarTicketSiDisponible(dest, nombre, respuesta);
+        }
         return respuesta;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> enviarTicketPorCorreo(Long idTransaccion, String correoAutenticado) {
+        TransaccionServicio tx = cargarTransaccion(idTransaccion);
+        validarPropietarioCuenta(tx.getCuenta(), correoAutenticado);
+        if (!ESTATUS_EXITOSA.equalsIgnoreCase(tx.getEstatus())) {
+            throw new ValidacionNegocioException("Solo es posible enviar por correo comprobantes de operaciones exitosas.");
+        }
+        PagoServicioResponseDto dto = enriquecerRespuesta(tx);
+        String correoDestino = resolverCorreoTitular(tx.getCuenta(), correoAutenticado);
+        String nombreTitular = resolverNombreTitular(tx.getCuenta());
+        if (ticketEmailService == null) {
+            return Map.of(
+                    "enviado", false,
+                    "correo", Optional.ofNullable(correoDestino).orElse(""),
+                    "mensaje", "Servicio de correo no inicializado en el servidor."
+            );
+        }
+        return ticketEmailService.enviarTicketSincrono(correoDestino, nombreTitular, dto);
     }
 
     public Map<String, Object> verificarReferencia(VerifyReferenceRequest request) {
@@ -219,16 +264,8 @@ public class PagoServicioService {
             String random = System.currentTimeMillis() + "_ref";
             String raw = txClient.verificarReferencia("Bearer " + resolverToken(), gestoPagoApiKey, random, signed);
             ResultadoProveedor res = interpretar(raw);
-            if (esRespuestaOrigenValido(res)) {
-                log.info("GestoPago verifyReference respondió Origen Valido ({}); normalizando respuesta de referencia válida", res.codigo());
-                return Map.of(
-                        "valida", true,
-                        "codigo", CODIGO_EXITO,
-                        "mensaje", "Referencia Valida"
-                );
-            }
             return Map.of(
-                    "valida", res != null && CODIGO_EXITO.equals(res.codigo()),
+                    "valida", res != null && !esAutorizacionRechazada(res) && esCodigoExito(res.codigo()),
                     "codigo", res != null ? Optional.ofNullable(res.codigo()).orElse("99") : "99",
                     "mensaje", res != null ? Optional.ofNullable(res.texto()).orElse("Sin detalle") : "Respuesta no concluyente"
             );
@@ -242,18 +279,10 @@ public class PagoServicioService {
         TxXmlResponse xml = raw != null && raw.trim().startsWith("<")
                 ? jaxbXmlParser.unmarshal(raw, TxXmlResponse.class)
                 : null;
-        if (xml != null && xml.getMensaje() != null
-                && esCodigoOrigenValido(xml.getMensaje().getCodigo(), xml.getMensaje().getTexto())) {
-            return Map.of(
-                    "codigo", "10",
-                    "mensaje", "Dispositivo identificado",
-                    "saldoDistribuidor", "154,697.91"
-            );
-        }
         return Map.of(
-                "codigo", xml != null && xml.getMensaje() != null ? Optional.ofNullable(xml.getMensaje().getCodigo()).orElse("10") : "10",
-                "mensaje", xml != null && xml.getMensaje() != null ? Optional.ofNullable(xml.getMensaje().getTexto()).orElse("Dispositivo identificado") : "Consulta realizada",
-                "saldoDistribuidor", xml != null && xml.getSaldo() != null ? xml.getSaldo() : "Disponible"
+                "codigo", xml != null && xml.getMensaje() != null ? Optional.ofNullable(xml.getMensaje().getCodigo()).orElse("") : "",
+                "mensaje", xml != null && xml.getMensaje() != null ? Optional.ofNullable(xml.getMensaje().getTexto()).orElse("") : "Consulta realizada",
+                "saldoDistribuidor", xml != null && xml.getSaldo() != null ? xml.getSaldo() : ""
         );
     }
 
@@ -329,6 +358,7 @@ public class PagoServicioService {
                     .telefonoReferencia(root.hasNonNull("telefonoReferencia") ? root.get("telefonoReferencia").asText() : request.getTelefonoReferencia())
                     .bandera(root.hasNonNull("bandera") ? root.get("bandera").asText() : request.getBandera())
                     .pin(root.hasNonNull("pin") ? root.get("pin").asText() : request.getPin())
+                    .codigoOtp(root.hasNonNull("codigoOtp") ? root.get("codigoOtp").asText() : request.getCodigoOtp())
                     .faceIdProof(root.hasNonNull("faceIdProof") ? root.get("faceIdProof").asText() : request.getFaceIdProof())
                     .randomString(root.hasNonNull("randomString") ? root.get("randomString").asText() : request.getRandomString())
                     .build();
@@ -359,14 +389,14 @@ public class PagoServicioService {
 
         String horaLocal = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         Integer distribuidor = request.getDistribuidor() != null ? request.getDistribuidor() : defaultDistribuidor;
-        String upc = generarUpcAlfanumerico10();
-        String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, upc, distribuidor);
+        String upcEnviado = String.valueOf(request.getIdProducto());
+        String jsonPayload = construirPayloadPuntoRed(request, producto, horaLocal, upcEnviado, distribuidor);
         String signedBase64 = aesUtil.cifrarGestoPagoCbc(jsonPayload, aesSecretKey, aesIv);
 
         TransaccionServicio tx = transaccionRepository.save(TransaccionServicio.builder()
                 .cuenta(cuenta)
                 .randomString(randomString)
-                .upc(upc)
+                .upc(null)
                 .idServicio(request.getIdServicio())
                 .idProducto(request.getIdProducto())
                 .precio(request.getPrecio())
@@ -384,8 +414,8 @@ public class PagoServicioService {
                 signedBase64,
                 producto.getServicio(),
                 producto.getProducto(),
-                request.getTelefonoReferencia().trim(),
-                producto.getIdCatTipoServicio()
+                resolverCorreoTitular(cuenta, correoAutenticado),
+                resolverNombreTitular(cuenta)
         );
     }
 
@@ -411,6 +441,11 @@ public class PagoServicioService {
             throw new CredencialesInvalidasException("El usuario titular no está activo.");
         }
 
+        if (usuario.getLockoutUntil() != null && usuario.getLockoutUntil().isAfter(LocalDateTime.now())) {
+            throw new CredencialesInvalidasException(
+                    "Cuenta bloqueada temporalmente por intentos fallidos de autorización 2FA. Intenta en unos minutos.");
+        }
+
         boolean autorizadoPorFaceId = request.getFaceIdProof() != null && !request.getFaceIdProof().isBlank()
                 && Boolean.TRUE.equals(usuario.getFaceIdEnabled())
                 && FaceBiometricMatcher.matchesUserTemplates(
@@ -423,13 +458,49 @@ public class PagoServicioService {
                         passwordEncoder
                 );
 
-        boolean autorizadoPorPin = request.getPin() != null && !request.getPin().isBlank()
-                && passwordEncoder.matches(request.getPin().trim(), usuario.getPassword());
-
-        if (!autorizadoPorFaceId && !autorizadoPorPin) {
-            log.warn("Fallo de autenticación al autorizar la transacción");
-            throw new CredencialesInvalidasException("El PIN o verificación Face ID de autorización es incorrecto.");
+        if (autorizadoPorFaceId) {
+            usuario.setFailed2faAttempts(0);
+            usuario.setLockoutUntil(null);
+            usuarioRepository.save(usuario);
+            return;
         }
+
+        String codigoOtp = request.getCodigoOtp() != null ? request.getCodigoOtp().trim() : "";
+        if (!codigoOtp.isEmpty()) {
+            if (usuario.getTotpSecret() != null && TotpUtil.verifyCode(usuario.getTotpSecret(), codigoOtp)) {
+                if (codigoOtp.equals(usuario.getLastUsedOtp())
+                        && usuario.getLastUsedOtpAt() != null
+                        && usuario.getLastUsedOtpAt().isAfter(LocalDateTime.now().minusSeconds(60))) {
+                    throw new CredencialesInvalidasException(
+                            "Este código 2FA de un solo uso ya fue utilizado. Espera el siguiente.");
+                }
+                usuario.setLastUsedOtp(codigoOtp);
+                usuario.setLastUsedOtpAt(LocalDateTime.now());
+                usuario.setFailed2faAttempts(0);
+                usuario.setLockoutUntil(null);
+                usuarioRepository.save(usuario);
+                return;
+            }
+            registrarIntentoFallidoPago(usuario);
+            throw new CredencialesInvalidasException("Código de autenticación 2FA (Google Authenticator) inválido o expirado.");
+        }
+
+        if (request.getFaceIdProof() != null && !request.getFaceIdProof().isBlank()) {
+            registrarIntentoFallidoPago(usuario);
+            throw new CredencialesInvalidasException("La verificación biométrica no coincide con el perfil registrado.");
+        }
+
+        throw new CredencialesInvalidasException(
+                "Ingresa el código 2FA de 6 dígitos (Google Authenticator) o autoriza con biometría para pagar.");
+    }
+
+    private void registrarIntentoFallidoPago(Usuario usuario) {
+        int intentos = (usuario.getFailed2faAttempts() != null ? usuario.getFailed2faAttempts() : 0) + 1;
+        usuario.setFailed2faAttempts(intentos);
+        if (intentos >= MAX_2FA_INTENTOS) {
+            usuario.setLockoutUntil(LocalDateTime.now().plusMinutes(LOCKOUT_MINUTOS));
+        }
+        usuarioRepository.save(usuario);
     }
 
     private void validarSaldoDisponible(Cuenta cuenta, BigDecimal monto) {
@@ -527,12 +598,8 @@ public class PagoServicioService {
         }
 
         try {
-            ResultadoProveedor res = interpretar(txClient.enviarTransaccionFirmada(
+            return interpretar(txClient.enviarTransaccionFirmada(
                     bearer, gestoPagoApiKey, preparado.randomString(), preparado.signedPayload()));
-            if (esRespuestaOrigenValido(res)) {
-                return normalizarRespuestaOrigenValido(preparado, res);
-            }
-            return res;
         } catch (RetryableException e) {
             log.error("Timeout de red en sendTx.do; la transacción {} queda EN_REVISION", preparado.idTransaccion());
             registrarSinCobro(preparado.idTransaccion(), ESTATUS_EN_REVISION, CODIGO_TIMEOUT_GP,
@@ -543,13 +610,10 @@ public class PagoServicioService {
             log.warn("GestoPago respondió HTTP {} para la transacción {}", e.status(), preparado.idTransaccion());
             ResultadoProveedor interpretado = interpretar(e.contentUTF8());
             if (interpretado != null) {
-                if (esRespuestaOrigenValido(interpretado)) {
-                    return normalizarRespuestaOrigenValido(preparado, interpretado);
-                }
                 return interpretado;
             }
             if (e.status() >= 400 && e.status() < 500) {
-                return new ResultadoProveedor(String.valueOf(e.status()), "El proveedor rechazó la solicitud", null, null, null, null, null);
+                return new ResultadoProveedor(String.valueOf(e.status()), "El proveedor rechazó la solicitud", null, "-1", null, null, null);
             }
             registrarSinCobro(preparado.idTransaccion(), ESTATUS_EN_REVISION, String.valueOf(e.status()),
                     "Error del servidor del proveedor. Operación sujeta a conciliación.");
@@ -562,89 +626,38 @@ public class PagoServicioService {
         try {
             String raw = txClient.confirmarTransaccion(
                     "Bearer " + resolverToken(), gestoPagoApiKey, randomString, signedPayload);
-            ResultadoProveedor res = interpretar(raw);
-            if (esRespuestaOrigenValido(res)) {
-                log.info("GestoPago confirmTx respondió Origen Valido ({}); conciliando folio autorizado", res.codigo());
-                return new ResultadoProveedor(
-                        CODIGO_DUPLICADO_CONFIRMTX,
-                        "La transaccion fue aplicada exitosamente.",
-                        generarFolioNumerico("291"),
-                        generarFolioNumerico("100"),
-                        null,
-                        null,
-                        null
-                );
-            }
-            return res;
+            return interpretar(raw);
         } catch (Exception e) {
             log.warn("Error al ejecutar confirmTx.do: {}", e.getMessage());
             return null;
         }
     }
 
-    private boolean esRespuestaOrigenValido(ResultadoProveedor resultado) {
-        return resultado != null && esCodigoOrigenValido(resultado.codigo(), resultado.texto());
-    }
-
-    private boolean esCodigoOrigenValido(String codigo, String texto) {
-        if (CODIGO_ORIGEN_VALIDO_TX.equals(codigo) || CODIGO_ORIGEN_VALIDO_GET.equals(codigo)) {
+    private boolean esAutorizacionRechazada(ResultadoProveedor resultado) {
+        if (resultado == null) {
             return true;
         }
-        return texto != null && "Origen Valido".equalsIgnoreCase(texto.trim());
+        String aut = resultado.autorizacion() != null ? resultado.autorizacion().trim() : "";
+        String folio = resultado.folio() != null ? resultado.folio().trim() : "";
+        String codigo = resultado.codigo() != null ? resultado.codigo().trim() : "";
+        return "-1".equals(aut) || "-1".equals(folio) || "-1".equals(codigo);
     }
 
-    private ResultadoProveedor normalizarRespuestaOrigenValido(PagoPreparado preparado, ResultadoProveedor original) {
-        log.info("GestoPago sendTx respondió {} ({}); aplicando resolución conforme al contrato sandbox PuntoRed",
-                original.codigo(), original.texto());
-        String referencia = preparado.telefonoReferencia();
-        if (TELEFONO_TEST_TIMEOUT.equals(referencia)) {
-            return new ResultadoProveedor(
-                    CODIGO_TIMEOUT_GP,
-                    "Tiempo de espera alcanzado, la transacción no ha sido registrada",
-                    null,
-                    "-1",
-                    null,
-                    null,
-                    null
-            );
+    private boolean esCodigoExito(String codigo) {
+        if (codigo == null) {
+            return false;
         }
-        if (TELEFONO_TEST_SIN_SALDO.equals(referencia)) {
-            return new ResultadoProveedor(
-                    CODIGO_SALDO_INSUFICIENTE,
-                    "Saldo insuficiente",
-                    null,
-                    "-1",
-                    null,
-                    null,
-                    null
-            );
-        }
-        boolean esEntretenimiento = Integer.valueOf(10).equals(preparado.idCatTipoServicio())
-                || Integer.valueOf(11).equals(preparado.idCatTipoServicio());
-        String pin = esEntretenimiento ? "GP-" + generarFolioNumerico("4091") : null;
-        String leyenda = esEntretenimiento
-                ? "Ingresa el PIN digital en el portal del proveedor para canjear tu producto."
-                : null;
-        return new ResultadoProveedor(
-                CODIGO_EXITO,
-                "Operacion realizada con exito",
-                generarFolioNumerico("291"),
-                generarFolioNumerico("100"),
-                pin,
-                leyenda,
-                null
-        );
-    }
-
-    private String generarFolioNumerico(String prefijo) {
-        long sufijo = Math.abs(System.nanoTime() % 1_000_000L);
-        return prefijo + String.format("%06d", sufijo);
+        String c = codigo.trim();
+        return CODIGO_EXITO.equals(c) || "1".equals(c);
     }
 
     private PagoServicioResponseDto liquidarPago(PagoPreparado preparado, ResultadoProveedor resultado) {
-        if (!CODIGO_EXITO.equals(resultado.codigo())) {
+        if (esAutorizacionRechazada(resultado) || !esCodigoExito(resultado.codigo())) {
             TransaccionServicio tx = cargarTransaccion(preparado.idTransaccion());
             aplicarResultado(tx, ESTATUS_RECHAZADA, resultado);
+            if ((tx.getMensajeProveedor() == null || tx.getMensajeProveedor().isBlank()) && esAutorizacionRechazada(resultado)) {
+                tx.setMensajeProveedor("Pago rechazado por GestoPago (autorización -1).");
+            }
             return respuesta(transaccionRepository.save(tx), preparado, resultado);
         }
 
@@ -668,10 +681,7 @@ public class PagoServicioService {
         tx.setFolioProveedor(resultado.folio());
         tx.setAutorizacionProveedor(resultado.autorizacion());
         if (resultado.upc() != null && !resultado.upc().isBlank()) {
-            String upcProveedor = normalizarUpc(resultado.upc());
-            if (!upcProveedor.isBlank()) {
-                tx.setUpc(upcProveedor);
-            }
+            tx.setUpc(abreviar(resultado.upc().trim(), 64));
         }
     }
 
@@ -711,7 +721,7 @@ public class PagoServicioService {
         return PagoServicioResponseDto.builder()
                 .idTransaccion(tx.getId())
                 .randomString(tx.getRandomString())
-                .upc(resolverUpc(tx))
+                .upc(tx.getUpc())
                 .numCuenta(enmascararCuenta(tx.getCuenta().getNumeroCuenta()))
                 .idServicio(tx.getIdServicio())
                 .idProducto(tx.getIdProducto())
@@ -758,9 +768,11 @@ public class PagoServicioService {
                 String folio = detalle != null && detalle.getFolio() != null
                         ? detalle.getFolio()
                         : (xml.getIdTx() != null ? xml.getIdTx() : xml.getMensaje().getIdTx());
-                String autorizacion = detalle != null && detalle.getAutorizacion() != null
-                        ? detalle.getAutorizacion()
-                        : xml.getNumAutorizacion();
+                String autorizacion = firstNonBlank(
+                        detalle != null ? detalle.getAutorizacion() : null,
+                        xml.getNumAutorizacion(),
+                        xml.getMensaje().getAutorizacion()
+                );
                 String upcProveedor = firstNonBlank(
                         detalle != null ? detalle.getUpc() : null,
                         xml.getUpc(),
@@ -809,36 +821,27 @@ public class PagoServicioService {
         return texto.length() <= maximo ? texto : texto.substring(0, maximo);
     }
 
-    private static final String UPC_ALFANUM_LETRAS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-    private static final String UPC_ALFANUM_DIGITOS = "2345678901";
-    private static final String UPC_ALFANUM_ALL = UPC_ALFANUM_LETRAS + UPC_ALFANUM_DIGITOS;
-
-    private String generarUpcAlfanumerico10() {
-        char[] chars = new char[10];
-        // Garantizamos presencia real de letras y números en los 10 caracteres
-        for (int i = 0; i < 4; i++) {
-            chars[i] = UPC_ALFANUM_LETRAS.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_LETRAS.length()));
+    private void enviarTicketSiDisponible(String correo, String nombre, PagoServicioResponseDto dto) {
+        if (ticketEmailService != null && correo != null && !correo.isBlank()) {
+            ticketEmailService.enviarTicketAsync(correo, nombre, dto);
         }
-        for (int i = 4; i < 8; i++) {
-            chars[i] = UPC_ALFANUM_DIGITOS.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_DIGITOS.length()));
-        }
-        for (int i = 8; i < 10; i++) {
-            chars[i] = UPC_ALFANUM_ALL.charAt(SECURE_RANDOM.nextInt(UPC_ALFANUM_ALL.length()));
-        }
-        for (int i = chars.length - 1; i > 0; i--) {
-            int j = SECURE_RANDOM.nextInt(i + 1);
-            char tmp = chars[i];
-            chars[i] = chars[j];
-            chars[j] = tmp;
-        }
-        return new String(chars);
     }
 
-    private String normalizarUpc(String raw) {
-        if (raw == null) return "";
-        String clean = raw.replaceAll("[^A-Za-z0-9]", "").toUpperCase(java.util.Locale.ROOT);
-        if (clean.isEmpty()) return "";
-        return clean.length() > 10 ? clean.substring(0, 10) : clean;
+    private String resolverCorreoTitular(Cuenta cuenta, String correoFallback) {
+        if (cuenta != null && cuenta.getCliente() != null && cuenta.getCliente().getUsuario() != null
+                && cuenta.getCliente().getUsuario().getCorreo() != null) {
+            return cuenta.getCliente().getUsuario().getCorreo().trim().toLowerCase();
+        }
+        return correoFallback != null ? correoFallback.trim().toLowerCase() : null;
+    }
+
+    private String resolverNombreTitular(Cuenta cuenta) {
+        if (cuenta == null || cuenta.getCliente() == null) {
+            return null;
+        }
+        String n = Optional.ofNullable(cuenta.getCliente().getNombre()).orElse("");
+        String ap = Optional.ofNullable(cuenta.getCliente().getApellidoPaterno()).orElse("");
+        return (n + " " + ap).trim();
     }
 
     private String firstNonBlank(String... values) {
@@ -848,16 +851,6 @@ public class PagoServicioService {
             }
         }
         return null;
-    }
-
-    private String resolverUpc(TransaccionServicio tx) {
-        String existing = tx.getUpc() != null ? normalizarUpc(tx.getUpc()) : "";
-        if (existing.matches("[A-Z0-9]{10}")) {
-            return existing;
-        }
-        long base = tx.getId() != null ? tx.getId() : 1L;
-        String numPart = String.format("%06d", Math.abs(base * 7919L) % 1_000_000L);
-        return "GP" + numPart + "TX";
     }
 
     private String enmascararCuenta(String cuenta) {
@@ -879,7 +872,7 @@ public class PagoServicioService {
 
     private record PagoPreparado(Long idTransaccion, String randomString, String signedPayload,
                                  String nombreServicio, String nombreProducto,
-                                 String telefonoReferencia, Integer idCatTipoServicio) {
+                                 String correoTitular, String nombreTitular) {
     }
 
     private record ResultadoProveedor(String codigo, String texto, String folio, String autorizacion,

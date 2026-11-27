@@ -150,9 +150,6 @@ export function validatePhone(value: string): FieldValidationResult {
   if (!/^\d{10}$/.test(clean)) {
     return { valid: false, error: `Debe tener exactamente 10 dígitos (${clean.length}/10).` };
   }
-  if (/^(\d)\1{9}$/.test(clean)) {
-    return { valid: false, error: 'Ingresa un número telefónico real (no todos los dígitos iguales).' };
-  }
   return { valid: true };
 }
 

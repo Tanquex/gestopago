@@ -61,6 +61,7 @@ class CheckoutCubit extends Cubit<CheckoutState> {
     required String telefonoReferencia,
     required String bandera,
     String? pin,
+    String? codigoOtp,
     String? faceIdProof,
   }) async {
     // Protección estricta anti-doble-clic y operaciones simultáneas
@@ -81,6 +82,7 @@ class CheckoutCubit extends Cubit<CheckoutState> {
         bandera: bandera,
         randomString: idempotencyKey,
         pin: pin,
+        codigoOtp: codigoOtp,
         faceIdProof: faceIdProof,
       );
 
@@ -92,7 +94,9 @@ class CheckoutCubit extends Cubit<CheckoutState> {
           idTransaccion: result.idTransaccion,
         ));
       } else {
-        emit(CheckoutFailure(result.mensajeProveedor ?? 'Operación rechazada por el proveedor.'));
+        final aut = (result.autorizacionProveedor ?? '').trim();
+        final autInfo = aut.isNotEmpty ? ' (Autorización: $aut)' : '';
+        emit(CheckoutFailure('${result.mensajeProveedor ?? 'Pago rechazado por el proveedor.'}$autInfo'));
       }
     } on UncertainTransactionException catch (e) {
       emit(CheckoutUncertain(e.message));
@@ -121,6 +125,10 @@ class CheckoutCubit extends Cubit<CheckoutState> {
     } finally {
       _isLocked = false;
     }
+  }
+
+  Future<Map<String, dynamic>> sendReceiptEmail(int idTransaccion) {
+    return _repo.sendReceiptEmail(idTransaccion);
   }
 
   void reset() {

@@ -72,7 +72,7 @@ describe('Seguridad Web en código (AES-256-CBC + Anti-Replay + Anti-XSS + Face 
     expect(validatePostalCode('06600').valid).toBe(true);
     expect(validatePostalCode('00010').valid).toBe(false);
     expect(validatePhone('5512345678').valid).toBe(true);
-    expect(validatePhone('1111111111').valid).toBe(false);
+    expect(validatePhone('1111111111').valid).toBe(true);
 
     expect(evaluatePasswordStrength('weak').valid).toBe(false);
     expect(evaluatePasswordStrength('Password123*').valid).toBe(true);

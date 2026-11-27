@@ -42,8 +42,11 @@ public class PagoServicioRequest {
     @NotBlank(message = "La bandera es obligatoria")
     private String bandera;
 
-    @Schema(description = "PIN o credencial de seguridad del cliente para autorizar el cargo (opcional si se autoriza con Face ID)")
+    @Schema(description = "Credencial heredada opcional (reemplazada por codigoOtp 2FA o biometría)")
     private String pin;
+
+    @Schema(description = "Código 2FA TOTP de 6 dígitos (Google Authenticator / Authy) para autorizar el pago")
+    private String codigoOtp;
 
     @Schema(description = "Firma biométrica Face ID cuando se confirma la compra con rostro")
     private String faceIdProof;

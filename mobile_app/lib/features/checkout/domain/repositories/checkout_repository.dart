@@ -10,10 +10,13 @@ abstract class CheckoutRepository {
     required String bandera,
     required String randomString,
     String? pin,
+    String? codigoOtp,
     String? faceIdProof,
   });
 
   Future<PaymentResult> confirmTransaction(int idTransaccion);
+
+  Future<Map<String, dynamic>> sendReceiptEmail(int idTransaccion);
 
   Future<Map<String, dynamic>> verifyReference({
     required int idServicio,

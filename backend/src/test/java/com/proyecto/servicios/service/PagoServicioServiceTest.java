@@ -24,6 +24,7 @@ import com.proyecto.servicios.repositorys.cliente.TransaccionServicioRepository;
 import com.proyecto.servicios.repositorys.cliente.UsuarioRepository;
 import com.proyecto.servicios.util.AesEncryptionUtil;
 import com.proyecto.servicios.util.JaxbXmlParser;
+import com.proyecto.servicios.util.TotpUtil;
 import feign.FeignException;
 import feign.Request;
 import feign.RetryableException;
@@ -55,7 +56,7 @@ import static org.mockito.Mockito.*;
 class PagoServicioServiceTest {
 
     private static final String NUM_CUENTA = "4152849102938475";
-    private static final String HASH = "$2a$10$encodedHash123";
+    private static final String TOTP_SECRET = "JBSWY3DPEHPK3PXP";
     private static final String XML_EXITO = "<?xml version='1.0' encoding='UTF-8'?>"
             + "<RESPONSE><ID_TX>291437188</ID_TX><NUM_AUTORIZACION>100024988</NUM_AUTORIZACION>"
             + "<MENSAJE><CODIGO>01</CODIGO><TEXTO>Operacion realizada con exito</TEXTO></MENSAJE></RESPONSE>";
@@ -86,8 +87,11 @@ class PagoServicioServiceTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private PlatformTransactionManager transactionManager;
+    @Mock
+    private TicketEmailService ticketEmailService;
 
     private PagoServicioService servicio;
+    private Usuario usuario;
     private Cuenta cuenta;
     private final AtomicReference<TransaccionServicio> guardada = new AtomicReference<>();
 
@@ -97,20 +101,20 @@ class PagoServicioServiceTest {
                 cuentaRepository, transaccionRepository, productoMongoRepository,
                 usuarioRepository, nonceRepository, tokenService, txClient,
                 new AesEncryptionUtil(), passwordEncoder, new JaxbXmlParser(),
-                new ObjectMapper(), transactionManager);
+                new ObjectMapper(), transactionManager, ticketEmailService);
         ReflectionTestUtils.setField(servicio, "defaultDistribuidor", 83);
         ReflectionTestUtils.setField(servicio, "defaultCodigoDispositivo", "GPS83-TPV-17");
         ReflectionTestUtils.setField(servicio, "gestoPagoApiKey", "YSX1HpAFum4TpCecyFBxs4eIjAlbhKqK6fpcSQp8");
         ReflectionTestUtils.setField(servicio, "aesSecretKey", "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=");
         ReflectionTestUtils.setField(servicio, "aesIv", "p5ldmBPdd/9pjC0bDC/nSg==");
 
-        Usuario usuario = Usuario.builder().id(1L).correo("carlos@example.com").password(HASH).activo(true).build();
+        usuario = Usuario.builder().id(1L).correo("carlos@example.com")
+                .password("$2a$10$encodedHash123").totpSecret(TOTP_SECRET).activo(true).build();
         Cliente cliente = Cliente.builder().id(1L).nombre("Carlos").activo(true).usuario(usuario).build();
         cuenta = Cuenta.builder().id(10L).numeroCuenta(NUM_CUENTA).saldo(new BigDecimal("2500.00"))
                 .estatus("ACTIVA").activo(true).cliente(cliente).build();
 
         lenient().when(cuentaRepository.findByNumeroCuentaConBloqueo(NUM_CUENTA)).thenReturn(Optional.of(cuenta));
-        lenient().when(passwordEncoder.matches("Password123*", HASH)).thenReturn(true);
         lenient().when(transaccionRepository.existsByRandomString(anyString())).thenReturn(false);
         lenient().when(transaccionRepository.sumarMontosComprometidos(10L)).thenReturn(BigDecimal.ZERO);
         lenient().when(productoMongoRepository.findByIdProductoAndIdServicio(200, 71)).thenReturn(Optional.of(
@@ -134,7 +138,7 @@ class PagoServicioServiceTest {
     private PagoServicioRequest solicitud(String precio) {
         return PagoServicioRequest.builder().numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
                 .precio(new BigDecimal(precio)).telefonoReferencia("5512345678").bandera("SIN_REFERENCIA")
-                .pin("Password123*").randomString("TX-TEST-0001").build();
+                .codigoOtp(TotpUtil.generateCurrentCode(TOTP_SECRET)).randomString("TX-TEST-0001").build();
     }
 
     private RetryableException timeout() {
@@ -158,13 +162,11 @@ class PagoServicioServiceTest {
         assertEquals("01", respuesta.getCodigoProveedor());
         assertEquals("291437188", respuesta.getFolioProveedor());
         assertEquals("100024988", respuesta.getAutorizacionProveedor());
-        assertNotNull(respuesta.getUpc());
-        assertTrue(respuesta.getUpc().matches("^[A-Z0-9]{10}$"));
-        assertTrue(respuesta.getUpc().chars().anyMatch(Character::isLetter));
-        assertTrue(respuesta.getUpc().chars().anyMatch(Character::isDigit));
-        assertEquals(respuesta.getUpc(), guardada.get().getUpc());
+        assertNull(respuesta.getUpc());
+        assertNull(guardada.get().getUpc());
         assertEquals(new BigDecimal("2400.00"), respuesta.getSaldoRestante());
         verify(cuentaRepository, times(1)).descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"));
+        verify(ticketEmailService, times(1)).enviarTicketAsync(eq("carlos@example.com"), eq("Carlos"), any());
     }
 
     @Test
@@ -228,12 +230,25 @@ class PagoServicioServiceTest {
     }
 
     @Test
-    @DisplayName("Un PIN incorrecto se rechaza antes de contactar al proveedor")
+    @DisplayName("Un código 2FA incorrecto o reutilizado se rechaza antes de contactar al proveedor")
     void pinIncorrecto() {
-        when(passwordEncoder.matches("Password123*", HASH)).thenReturn(false);
-        PagoServicioRequest request = solicitud("100.00");
-        assertThrows(CredencialesInvalidasException.class, () -> servicio.procesarPagoServicio(request));
+        PagoServicioRequest requestBad = PagoServicioRequest.builder().numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
+                .precio(new BigDecimal("100.00")).telefonoReferencia("5512345678").bandera("SIN_REFERENCIA")
+                .codigoOtp("000000").randomString("TX-BAD-OTP").build();
+        assertThrows(CredencialesInvalidasException.class, () -> servicio.procesarPagoServicio(requestBad));
         verify(txClient, never()).enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString());
+
+        usuario.setLastUsedOtp("654321");
+        usuario.setLastUsedOtpAt(java.time.LocalDateTime.now());
+        PagoServicioRequest validOnce = solicitud("100.00");
+        when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString())).thenReturn(XML_EXITO);
+        when(cuentaRepository.descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"))).thenReturn(1);
+        servicio.procesarPagoServicio(validOnce);
+
+        PagoServicioRequest reuseReq = PagoServicioRequest.builder().numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
+                .precio(new BigDecimal("100.00")).telefonoReferencia("5512345678").bandera("SIN_REFERENCIA")
+                .codigoOtp(validOnce.getCodigoOtp()).randomString("TX-REUSE-OTP").build();
+        assertThrows(CredencialesInvalidasException.class, () -> servicio.procesarPagoServicio(reuseReq));
     }
 
     @Test
@@ -253,14 +268,15 @@ class PagoServicioServiceTest {
     }
 
     @Test
-    @DisplayName("Debe descifrar encryptedPayload sin distribuidor ni faceIdProof y procesar el pago")
+    @DisplayName("Debe descifrar encryptedPayload con codigoOtp 2FA y procesar el pago")
     void testPayloadCifradoSinDistribuidor() {
         AesEncryptionUtil aes = new AesEncryptionUtil();
+        String otp = TotpUtil.generateCurrentCode(TOTP_SECRET);
         String json = String.format(
                 "{\"numCuenta\":\"%s\",\"idServicio\":71,\"idProducto\":200,\"precio\":100.00,"
                         + "\"telefonoReferencia\":\"5512345678\",\"bandera\":\"SIN_REFERENCIA\","
-                        + "\"pin\":\"Password123*\",\"randomString\":\"TX-ENC-01\",\"nonce\":\"N-ENC-1\",\"timestamp\":%d}",
-                NUM_CUENTA, System.currentTimeMillis());
+                        + "\"codigoOtp\":\"%s\",\"randomString\":\"TX-ENC-01\",\"nonce\":\"N-ENC-1\",\"timestamp\":%d}",
+                NUM_CUENTA, otp, System.currentTimeMillis());
         String encrypted = aes.cifrarGestoPagoCbc(
                 json, "HPo7OLqB4Fkk4E2yGOtwqw8H5fHR9kNx67OR4g4UdlA=", "p5ldmBPdd/9pjC0bDC/nSg==");
 
@@ -277,29 +293,35 @@ class PagoServicioServiceTest {
     }
 
     @Test
-    @DisplayName("Si GestoPago sandbox responde Origen Valido (55), normaliza según contrato Postman")
-    void origenValidoNormalizaExitoYTimeoutPrueba() {
+    @DisplayName("Autorización -1 de GestoPago marca la transacción RECHAZADA sin inventar datos ni descontar saldo")
+    void autorizacionMenosUnoMarcaRechazadaSinDescontar() {
         when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(XML_ORIGEN_VALIDO);
-        when(cuentaRepository.descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"))).thenAnswer(inv -> {
-            cuenta.setSaldo(new BigDecimal("2400.00"));
-            return 1;
-        });
 
-        PagoServicioResponseDto exito = servicio.procesarPagoServicio(solicitud("100.00"));
-        assertEquals("EXITOSA", exito.getEstatus());
-        assertEquals("01", exito.getCodigoProveedor());
-        assertNotNull(exito.getFolioProveedor());
-        assertNotNull(exito.getAutorizacionProveedor());
-        assertEquals(new BigDecimal("2400.00"), exito.getSaldoRestante());
+        PagoServicioResponseDto rechazo = servicio.procesarPagoServicio(solicitud("100.00"));
+        assertEquals("RECHAZADA", rechazo.getEstatus());
+        assertEquals("55", rechazo.getCodigoProveedor());
+        assertEquals("-1", rechazo.getAutorizacionProveedor());
+        assertNull(rechazo.getUpc());
+        assertEquals(new BigDecimal("2500.00"), rechazo.getSaldoRestante());
 
-        PagoServicioRequest timeoutReq = PagoServicioRequest.builder()
+        String xmlAutMenosUnoCon01 = "<?xml version='1.0' encoding='UTF-8'?>"
+                + "<RESPONSE><NUM_AUTORIZACION>-1</NUM_AUTORIZACION>"
+                + "<MENSAJE><CODIGO>01</CODIGO><TEXTO>Autorizacion rechazada</TEXTO></MENSAJE></RESPONSE>";
+        usuario.setLastUsedOtp(null);
+        when(txClient.enviarTransaccionFirmada(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(xmlAutMenosUnoCon01);
+
+        PagoServicioRequest req2 = PagoServicioRequest.builder()
                 .numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
-                .precio(new BigDecimal("100.00")).telefonoReferencia("9999999991")
-                .bandera("SIN_REFERENCIA").pin("Password123*").randomString("TX-TIMEOUT-91").build();
-        assertThrows(GestoPagoResultadoInciertoException.class, () -> servicio.procesarPagoServicio(timeoutReq));
-        assertEquals("EN_REVISION", guardada.get().getEstatus());
-        assertEquals("82", guardada.get().getCodigoRespuestaProveedor());
+                .precio(new BigDecimal("100.00")).telefonoReferencia("1111111111")
+                .bandera("SIN_REFERENCIA").codigoOtp(TotpUtil.generateCurrentCode(TOTP_SECRET))
+                .randomString("TX-AUTH-MINUS1").build();
+        PagoServicioResponseDto rechazo2 = servicio.procesarPagoServicio(req2);
+        assertEquals("RECHAZADA", rechazo2.getEstatus());
+        assertEquals("-1", rechazo2.getAutorizacionProveedor());
+        verify(cuentaRepository, never()).descontarSaldoSiSuficiente(anyString(), any(BigDecimal.class));
+        verify(ticketEmailService, never()).enviarTicketAsync(anyString(), anyString(), any());
     }
 
     @Test
@@ -317,13 +339,19 @@ class PagoServicioServiceTest {
         PagoServicioRequest req = PagoServicioRequest.builder()
                 .numCuenta(NUM_CUENTA).idServicio(107).idProducto(271)
                 .precio(new BigDecimal("389.00")).telefonoReferencia("5512345678")
-                .bandera("CON_REFERENCIA").pin("Password123*").randomString("TX-TELMEX-1").build();
+                .bandera("CON_REFERENCIA").codigoOtp(TotpUtil.generateCurrentCode(TOTP_SECRET))
+                .randomString("TX-TELMEX-1").build();
 
         PagoServicioResponseDto resp = servicio.procesarPagoServicio(req);
         assertEquals("EXITOSA", resp.getEstatus());
         assertEquals(new BigDecimal("2111.00"), resp.getSaldoRestante());
 
-        PagoServicioRequest badRecarga = solicitud("99.00");
+        usuario.setLastUsedOtp(null);
+        PagoServicioRequest badRecarga = PagoServicioRequest.builder()
+                .numCuenta(NUM_CUENTA).idServicio(71).idProducto(200)
+                .precio(new BigDecimal("99.00")).telefonoReferencia("5512345678")
+                .bandera("SIN_REFERENCIA").codigoOtp(TotpUtil.generateCurrentCode(TOTP_SECRET))
+                .randomString("TX-BAD-MONTO").build();
         assertThrows(ValidacionNegocioException.class, () -> servicio.procesarPagoServicio(badRecarga));
     }
 

@@ -20,6 +20,7 @@ class CheckoutRepositoryImpl implements CheckoutRepository {
     required String bandera,
     required String randomString,
     String? pin,
+    String? codigoOtp,
     String? faceIdProof,
   }) async {
     try {
@@ -31,6 +32,7 @@ class CheckoutRepositoryImpl implements CheckoutRepository {
         'telefonoReferencia': telefonoReferencia.trim(),
         'bandera': bandera,
         if (pin != null && pin.isNotEmpty) 'pin': pin,
+        if (codigoOtp != null && codigoOtp.isNotEmpty) 'codigoOtp': codigoOtp,
         if (faceIdProof != null && faceIdProof.isNotEmpty) 'faceIdProof': faceIdProof,
         'randomString': randomString,
       });
@@ -58,6 +60,18 @@ class CheckoutRepositoryImpl implements CheckoutRepository {
         'idTransaccion': idTransaccion,
       });
       return PaymentResultModel.fromJson(Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      throw _client.mapDioError(e);
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> sendReceiptEmail(int idTransaccion) async {
+    try {
+      final response = await _client.dio.post('/pagos/enviar-ticket', data: {
+        'idTransaccion': idTransaccion,
+      });
+      return Map<String, dynamic>.from(response.data as Map);
     } on DioException catch (e) {
       throw _client.mapDioError(e);
     }

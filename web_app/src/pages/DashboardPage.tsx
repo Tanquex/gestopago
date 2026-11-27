@@ -8,6 +8,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  KeyRound,
   Lock,
   LogOut,
   RefreshCw,
@@ -73,10 +74,9 @@ export const DashboardPage: React.FC = () => {
   const [referencia, setReferencia] = useState('');
   const [refTouched, setRefTouched] = useState(false);
   const [monto, setMonto] = useState('');
-  const [pin, setPin] = useState('');
-  const [pinTouched, setPinTouched] = useState(false);
-  const [payAuthMethod, setPayAuthMethod] = useState<'password' | 'faceid'>('password');
-  const [showPin, setShowPin] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpTouched, setOtpTouched] = useState(false);
+  const [payAuthMethod, setPayAuthMethod] = useState<'otp' | 'faceid'>('otp');
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const purchaseLockRef = useRef(false);
   const [purchaseOutcome, setPurchaseOutcome] = useState<{
@@ -207,10 +207,9 @@ export const DashboardPage: React.FC = () => {
     setReferencia('');
     setRefTouched(false);
     setMonto(prod.tipoFront === 2 || prod.precio <= 0 ? '100.00' : String(prod.precio));
-    setPin('');
-    setPinTouched(false);
-    setPayAuthMethod('password');
-    setShowPin(false);
+    setOtpCode('');
+    setOtpTouched(false);
+    setPayAuthMethod('otp');
     setPurchaseOutcome(null);
   };
 
@@ -232,12 +231,6 @@ export const DashboardPage: React.FC = () => {
         return {
           valid: false,
           error: `Debe tener exactamente 10 dígitos (${clean.length}/10).`,
-        };
-      }
-      if (/^(\d)\1{9}$/.test(clean)) {
-        return {
-          valid: false,
-          error: 'Ingresa un número telefónico real (no todos los dígitos iguales).',
         };
       }
       return { valid: true, hint: '✓ Número válido (10 dígitos)' };
@@ -275,11 +268,11 @@ export const DashboardPage: React.FC = () => {
       setPurchaseOutcome({ type: 'error', message: 'El monto debe ser mayor a $0.00 MXN.' });
       return;
     }
-    if (!faceIdProof && !pin.trim()) {
-      setPinTouched(true);
+    if (!faceIdProof && !/^\d{6}$/.test(otpCode.trim())) {
+      setOtpTouched(true);
       setPurchaseOutcome({
         type: 'error',
-        message: 'Ingresa tu contraseña de autorización para confirmar el pago.',
+        message: 'Ingresa el código 2FA de 6 dígitos (Google Authenticator) para confirmar el pago.',
       });
       return;
     }
@@ -299,7 +292,7 @@ export const DashboardPage: React.FC = () => {
         precio: numericAmount,
         telefonoReferencia: cleanRef,
         bandera,
-        ...(faceIdProof ? { faceIdProof } : { pin: pin.trim() }),
+        ...(faceIdProof ? { faceIdProof } : { codigoOtp: otpCode.trim() }),
         randomString,
       });
 
@@ -325,7 +318,7 @@ export const DashboardPage: React.FC = () => {
         loadHistory(0);
         // Cierra el panel de pago y abre ventana emergente de confirmación
         setSelectedProduct(null);
-        setPin('');
+        setOtpCode('');
         setReferencia('');
         setRefTouched(false);
         setPurchaseOutcome(null);
@@ -337,9 +330,11 @@ export const DashboardPage: React.FC = () => {
           detail: tx,
         });
       } else {
+        const authInfo = tx.autorizacionProveedor ? ` (Autorización: ${tx.autorizacionProveedor})` : '';
         setPurchaseOutcome({
           type: 'error',
-          message: tx.mensajeProveedor || 'Operación rechazada por el proveedor.',
+          message: `${tx.mensajeProveedor || 'Pago rechazado por GestoPago.'}${authInfo}`,
+          detail: tx,
         });
       }
     } catch (err: unknown) {
@@ -370,7 +365,7 @@ export const DashboardPage: React.FC = () => {
       if (tx.estatus === 'EXITOSA') {
         loadHistory(0);
         setSelectedProduct(null);
-        setPin('');
+        setOtpCode('');
         setReferencia('');
         setRefTouched(false);
         setPurchaseOutcome(null);
@@ -1061,17 +1056,17 @@ export const DashboardPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setPayAuthMethod('password');
+                      setPayAuthMethod('otp');
                       setPurchaseOutcome(null);
                     }}
                     className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
-                      payAuthMethod === 'password'
+                      payAuthMethod === 'otp'
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    <Lock className="h-3.5 w-3.5" />
-                    Contraseña
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Código 2FA
                   </button>
                   <button
                     type="button"
@@ -1091,39 +1086,35 @@ export const DashboardPage: React.FC = () => {
                 </div>
               )}
 
-              {(!hasWebFaceId || payAuthMethod === 'password') && (
+              {(!hasWebFaceId || payAuthMethod === 'otp') && (
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Contraseña de autorización
+                    Código 2FA (Google Authenticator)
                   </label>
                   <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
                     <input
-                      type={showPin ? 'text' : 'password'}
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
                       disabled={purchaseBusy}
-                      value={pin}
-                      onBlur={() => setPinTouched(true)}
+                      value={otpCode}
+                      onBlur={() => setOtpTouched(true)}
                       onChange={(e) => {
-                        setPin(e.target.value);
+                        setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
                         if (purchaseOutcome?.type === 'error') setPurchaseOutcome(null);
                       }}
-                      placeholder="Tu contraseña"
-                      className={`h-11 w-full rounded-xl border bg-slate-50/50 pl-3 pr-10 text-sm focus:bg-white focus:outline-none ${
-                        pinTouched && !pin.trim()
+                      placeholder="000 000"
+                      className={`h-11 w-full rounded-xl border bg-slate-50/50 pl-10 pr-3 text-center font-mono text-lg font-bold tracking-[0.35em] focus:bg-white focus:outline-none ${
+                        otpTouched && !/^\d{6}$/.test(otpCode.trim())
                           ? 'border-red-400 bg-red-50/30 focus:border-red-500'
                           : 'border-slate-200 focus:border-slate-900'
                       }`}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPin((v) => !v)}
-                      className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
-                    >
-                      {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
                   </div>
-                  {pinTouched && !pin.trim() && (
+                  {otpTouched && !/^\d{6}$/.test(otpCode.trim()) && (
                     <p className="mt-1 text-[11px] font-semibold text-red-600">
-                      Ingresa tu contraseña de autorización para confirmar el pago.
+                      Ingresa el código de 6 dígitos de tu app 2FA para autorizar el pago.
                     </p>
                   )}
                 </div>
@@ -1131,7 +1122,7 @@ export const DashboardPage: React.FC = () => {
             </div>
 
             <div className="mt-5 space-y-2">
-              {(!hasWebFaceId || payAuthMethod === 'password') ? (
+              {(!hasWebFaceId || payAuthMethod === 'otp') ? (
                 <button
                   type="button"
                   disabled={purchaseBusy || !refValidation.valid}
