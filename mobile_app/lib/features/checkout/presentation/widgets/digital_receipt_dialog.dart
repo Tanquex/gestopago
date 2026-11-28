@@ -96,6 +96,7 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
     final currency = NumberFormat.currency(locale: 'es_MX', symbol: '\$');
     final dateFmt = DateFormat('dd/MM/yyyy HH:mm');
     final upc = (tx.upc ?? '').trim();
+    final leyenda = (tx.leyendaCanje ?? '').trim();
     final folio = tx.folioProveedor ?? tx.randomString;
     final fechaTxt = dateFmt.format(tx.fechaTransaccion ?? DateTime.now());
     final isRejected = tx.isRejected;
@@ -285,22 +286,45 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: const Color(0xFFA7F3D0)),
                               ),
+                              child: _ReceiptRow(
+                                label: 'PIN digital',
+                                value: tx.pinDigital!,
+                                mono: true,
+                                valueColor: const Color(0xFF047857),
+                              ),
+                            ),
+                          ],
+                          if (leyenda.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(11),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _ReceiptRow(
-                                    label: 'PIN digital',
-                                    value: tx.pinDigital!,
-                                    mono: true,
-                                    valueColor: const Color(0xFF047857),
-                                  ),
-                                  if (tx.leyendaCanje != null && tx.leyendaCanje!.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      tx.leyendaCanje!,
-                                      style: const TextStyle(fontSize: 11, color: Color(0xFF065F46)),
+                                  const Text(
+                                    'INFORMACIÓN DEL SERVICIO',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.8,
+                                      color: Color(0xFF64748B),
                                     ),
-                                  ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    leyenda,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      height: 1.4,
+                                      color: Color(0xFF334155),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -529,6 +553,7 @@ class _DigitalReceiptDialogState extends State<DigitalReceiptDialog> {
                                 if (isRejected && tx.mensajeProveedor != null) 'Motivo: ${tx.mensajeProveedor}',
                                 if (upc.isNotEmpty) 'UPC: $upc',
                                 if (tx.pinDigital != null) 'PIN Digital: ${tx.pinDigital}',
+                                if (leyenda.isNotEmpty) 'Información del servicio: $leyenda',
                               ].join('\n');
                               Clipboard.setData(ClipboardData(text: resumen));
                               ScaffoldMessenger.of(context).showSnackBar(

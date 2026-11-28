@@ -119,7 +119,9 @@ class PagoServicioServiceTest {
         lenient().when(transaccionRepository.sumarMontosComprometidos(10L)).thenReturn(BigDecimal.ZERO);
         lenient().when(productoMongoRepository.findByIdProductoAndIdServicio(200, 71)).thenReturn(Optional.of(
                 ProductoDocument.builder().id("mongo-id").idProducto(200).idServicio(71)
-                        .servicio("Amazon").producto("Amazon $100").precio(100.0).tipoFront(1).build()));
+                        .servicio("Amazon").producto("Amazon $100").precio(100.0).tipoFront(1)
+                        .legend("Recibe soporte las 24h marcando al *787. Conserva tu comprobante de pago.")
+                        .build()));
         lenient().when(transaccionRepository.save(any(TransaccionServicio.class))).thenAnswer(inv -> {
             TransaccionServicio tx = inv.getArgument(0);
             if (tx.getId() == null) {
@@ -165,6 +167,7 @@ class PagoServicioServiceTest {
         assertNotNull(respuesta.getUpc());
         assertTrue(respuesta.getUpc().matches("^(?=.*[A-Z])(?=.*\\d)[A-Z0-9]{10}$"));
         assertEquals(respuesta.getUpc(), guardada.get().getUpc());
+        assertEquals("Recibe soporte las 24h marcando al *787. Conserva tu comprobante de pago.", respuesta.getLeyendaCanje());
         assertEquals(new BigDecimal("2400.00"), respuesta.getSaldoRestante());
         verify(cuentaRepository, times(1)).descontarSaldoSiSuficiente(NUM_CUENTA, new BigDecimal("100.00"));
         verify(ticketEmailService, times(1)).enviarTicketAsync(eq("carlos@example.com"), eq("Carlos"), any());

@@ -365,6 +365,12 @@ public class TicketEmailService {
         String motivoRow = rechazada && !motivoResumen.isBlank()
                 ? filaHtml("Motivo del proveedor", escapeHtml(motivoResumen))
                 : "";
+        String leyendaBlock = (tx.getLeyendaCanje() != null && !tx.getLeyendaCanje().isBlank())
+                ? "<div style=\"margin-top:16px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;font-size:12px;line-height:1.5;color:#475569;\">"
+                  + "<div style=\"font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:4px;\">Información del servicio</div>"
+                  + escapeHtml(tx.getLeyendaCanje().trim())
+                  + "</div>"
+                : "";
 
         return """
                 <!doctype html>
@@ -392,6 +398,7 @@ public class TicketEmailService {
                         %s
                         %s
                       </table>
+                      %s
                     </div>
                   </div>
                 </body>
@@ -412,7 +419,8 @@ public class TicketEmailService {
                 codigoRow,
                 motivoRow,
                 upcRow,
-                pinRow
+                pinRow,
+                leyendaBlock
         );
     }
 

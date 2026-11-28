@@ -421,6 +421,7 @@ public class PagoServicioService {
                 signedBase64,
                 producto.getServicio(),
                 producto.getProducto(),
+                producto.getLegend(),
                 resolverCorreoTitular(cuenta, correoAutenticado),
                 resolverNombreTitular(cuenta)
         );
@@ -708,16 +709,25 @@ public class PagoServicioService {
     }
 
     private PagoServicioResponseDto enriquecerRespuesta(TransaccionServicio tx) {
-        ProductoDocument prod = productoMongoRepository.findByIdProducto(tx.getIdProducto()).orElse(null);
+        ProductoDocument prod = tx.getIdServicio() != null
+                ? productoMongoRepository.findByIdProductoAndIdServicio(tx.getIdProducto(), tx.getIdServicio())
+                        .or(() -> productoMongoRepository.findByIdProducto(tx.getIdProducto()))
+                        .orElse(null)
+                : productoMongoRepository.findByIdProducto(tx.getIdProducto()).orElse(null);
         String serv = prod != null ? prod.getServicio() : "Servicio #" + tx.getIdServicio();
         String nom = prod != null ? prod.getProducto() : "Producto #" + tx.getIdProducto();
-        return construirRespuesta(tx, serv, nom, null, null);
+        String leyenda = prod != null ? prod.getLegend() : null;
+        return construirRespuesta(tx, serv, nom, null, leyenda);
     }
 
     private PagoServicioResponseDto respuesta(TransaccionServicio tx, PagoPreparado preparado, ResultadoProveedor resultado) {
+        String leyenda = firstNonBlank(
+                resultado != null ? resultado.leyenda() : null,
+                preparado.leyendaProducto()
+        );
         return construirRespuesta(tx, preparado.nombreServicio(), preparado.nombreProducto(),
                 resultado != null ? resultado.pinDigital() : null,
-                resultado != null ? resultado.leyenda() : null);
+                leyenda);
     }
 
     private PagoServicioResponseDto construirRespuesta(TransaccionServicio tx,
@@ -907,7 +917,7 @@ public class PagoServicioService {
     }
 
     private record PagoPreparado(Long idTransaccion, String randomString, String signedPayload,
-                                 String nombreServicio, String nombreProducto,
+                                 String nombreServicio, String nombreProducto, String leyendaProducto,
                                  String correoTitular, String nombreTitular) {
     }
 

@@ -58,6 +58,15 @@ function getFriendlyRejectionSummary(raw?: string): string {
   return clean;
 }
 
+function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function buildBarcodeBars(upc: string): Array<{ x: number; w: number }> {
   const bars: Array<{ x: number; w: number }> = [];
   let cursor = 4;
@@ -109,6 +118,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
   const isRejected = tx.estatus === 'RECHAZADA';
   const isUncertain = tx.estatus === 'EN_REVISION';
   const upc = (tx.upc || '').trim();
+  const leyenda = (tx.leyendaCanje || '').trim();
   const rawRejectionMsg = (tx.mensajeProveedor || '').trim();
   const friendlyRejection = getFriendlyRejectionSummary(rawRejectionMsg);
   const hasExpandableDetail =
@@ -173,6 +183,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
       isRejected && tx.mensajeProveedor ? `Motivo: ${tx.mensajeProveedor}` : null,
       upc ? `UPC: ${upc}` : null,
       tx.pinDigital ? `PIN Digital: ${tx.pinDigital}` : null,
+      leyenda ? `Información del servicio: ${leyenda}` : null,
       mode === 'success'
         ? `${isRejected ? 'Saldo sin cambios' : 'Saldo restante'}: ${formattedBalance}`
         : null,
@@ -232,6 +243,7 @@ export const DigitalReceiptModal: React.FC<Props> = ({
             <svg viewBox="0 0 ${totalWidth} 44" width="220" height="44">${svgRects}</svg>
             <div style="font-family:monospace;font-size:13px;font-weight:800;letter-spacing:3px;margin-top:4px;">${formatUpcChunks(upc)}</div>
           </div>` : ''}
+          ${leyenda ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:11px;line-height:1.45;color:#475569;"><div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:4px;">Información del servicio</div>${escapeHtml(leyenda)}</div>` : ''}
         </div>
         <script>window.onload = () => { window.print(); };</script>
       </body>
@@ -381,9 +393,15 @@ export const DigitalReceiptModal: React.FC<Props> = ({
                     {tx.pinDigital}
                   </span>
                 </div>
-                {tx.leyendaCanje && (
-                  <p className="mt-1 text-[11px] leading-snug text-emerald-800">{tx.leyendaCanje}</p>
-                )}
+              </div>
+            )}
+
+            {leyenda && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 text-[11px] leading-relaxed text-slate-600">
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Información del servicio
+                </p>
+                <p>{leyenda}</p>
               </div>
             )}
 

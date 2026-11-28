@@ -35,6 +35,7 @@ class TicketEmailServiceTest {
                 .codigoProveedor("55")
                 .autorizacionProveedor("-1")
                 .mensajeProveedor("{validationCompleted=false, codigoDispositivo=GPS83-TPV-17, IP=74.220.48.235, isValid=false, validIPS=(83)}")
+                .leyendaCanje("Recibe soporte las 24h marcando al *787. Conserva tu comprobante de pago.")
                 .fechaTransaccion(LocalDateTime.of(2026, 11, 27, 12, 10, 5))
                 .build();
 
@@ -46,6 +47,8 @@ class TicketEmailServiceTest {
         assertTrue(html.contains("Recarga Telcel $100"));
         assertTrue(html.contains("Operación RECHAZADA"));
         assertTrue(html.contains("Validación de origen / IP no autorizada en GestoPago."));
+        assertTrue(html.contains("Información del servicio"));
+        assertTrue(html.contains("Conserva tu comprobante de pago."));
     }
 
     @Test
